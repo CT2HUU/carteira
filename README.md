@@ -9,6 +9,13 @@ eToro Delta sem anúncios nem limite de instrumentos.
   repetidas são ignoradas.
 - Transações manuais (compras e vendas, comissões noutra moeda), custo médio, G/P em EUR
   com câmbio histórico do BCE, variação do dia, peso de cada posição.
+- **Modo privado** (botão 👁): esconde todos os valores em euros e quantidades e mostra só percentagens.
+- **Desempenho por período**: hoje, esta semana, este mês, este ano, 1, 2 e 5 anos e desde sempre,
+  calculado a partir do histórico diário de cotações (ganho do período ÷ valor inicial + compras).
+- **Gráficos** da carteira (valor vs. investido) e de cada ativo, com o mínimo e o máximo do período assinalados.
+- **Análise**: distribuição por classe, moeda, mercado e posição; maiores subidas/descidas; melhores e
+  piores posições; comissões por ano e corretora.
+- **Observar**: lista de ativos para seguir sem limite. Filtro da carteira por corretora.
 - Instala-se como app no telemóvel (*Adicionar ao ecrã principal*) e abre offline com as
   últimas cotações.
 
@@ -22,6 +29,8 @@ em pausa com recuo exponencial (1 → 60 min). Cada cotação mostra de que font
 |---|---|
 | Ações e ETFs | Yahoo Finance¹ → Twelve Data² → EODHD² → Finnhub² → Alpha Vantage² → Stooq¹² |
 | Cripto | CoinGecko → Kraken → Binance → Coinbase → Yahoo¹ → Twelve Data² |
+| Histórico de ações | Yahoo¹ → Twelve Data² → EODHD² (1 ano) → Alpha Vantage² (100 dias) → Stooq¹² |
+| Histórico de cripto | CryptoCompare → Kraken (2 anos) → Binance → CoinGecko (1 ano) → Yahoo¹ |
 | Câmbios (EUR) | Frankfurter/BCE → ExchangeRate-API → Coinbase → Yahoo¹ → Twelve Data² → Alpha Vantage² |
 
 ¹ Precisa do proxy (o browser bloqueia por CORS). ² Precisa de chave de API grátis.

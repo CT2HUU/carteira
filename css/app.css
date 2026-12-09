@@ -1,10 +1,10 @@
 :root {
   --bg: #0d1117; --panel: #161b22; --panel2: #1c232c; --line: #2a323d; --text: #e6edf3; --muted: #8b949e;
-  --accent: #3b82f6; --up: #22c55e; --down: #ef4444; --warn: #f59e0b; --radius: 10px;
+  --accent: #3b82f6; --series-1: #338ced; --up: #22c55e; --down: #ef4444; --warn: #f59e0b; --radius: 10px;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
-  :root { --bg: #f6f8fa; --panel: #fff; --panel2: #f0f3f6; --line: #d8dee4; --text: #1f2328; --muted: #656d76; --up: #15803d; --down: #b91c1c; color-scheme: light; }
+  :root { --bg: #f6f8fa; --panel: #fff; --panel2: #f0f3f6; --line: #d8dee4; --text: #1f2328; --muted: #656d76; --up: #15803d; --down: #b91c1c; --series-1: #257de0; color-scheme: light; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -76,6 +76,8 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
 @media (max-width: 720px) {
   .hide-sm { display: none; }
   .only-sm { display: block; }
+  .perf { grid-template-columns: repeat(2, 1fr); }
+  .hbar { grid-template-columns: minmax(80px, 120px) 1fr 64px; }
   td .name { max-width: 110px; }
   th, td { padding: 8px 5px; font-size: 14px; }
   td .small, td .name { font-size: 12px; }
@@ -83,3 +85,41 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
   .top { gap: 8px; }
   .brand { display: none; }
 }
+
+/* gráficos */
+.chart { position: relative; width: 100%; touch-action: pan-y; }
+.chart svg { display: block; overflow: visible; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .line.main { stroke: var(--series-1); }
+.chart .line.ref { stroke: var(--muted); stroke-dasharray: 5 4; stroke-width: 1.5; }
+.chart .area { fill: var(--series-1); opacity: .08; }
+.chart .mm { fill: var(--series-1); stroke: var(--panel); stroke-width: 2; }
+.chart .mmlabel { font-size: 12px; fill: var(--text); font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.chart .mmlabel .strong { font-weight: 650; }
+.chart .mmlabel .muted { fill: var(--muted); }
+.chart .cross { stroke: var(--muted); stroke-width: 1; }
+.chart .dot { stroke: var(--panel); stroke-width: 2; }
+.chart .dot.main { fill: var(--series-1); }
+.chart .dot.ref { fill: var(--muted); }
+.chart .tip { position: absolute; display: none; pointer-events: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 12px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.chart .tip strong { font-variant-numeric: tabular-nums; }
+.key { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--series-1); vertical-align: middle; margin-right: 5px; }
+.key.ref { border-top: 2px dashed var(--muted); }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-top: 12px; }
+.chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.chips button { padding: 4px 10px; font-size: 13px; border-radius: 999px; background: transparent; }
+.chips button.on { background: var(--panel2); border-color: var(--accent); color: var(--text); }
+.perf { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-top: 10px; }
+.perf > div { background: var(--panel2); border-radius: 8px; padding: 8px 10px; }
+.perf .label { font-size: 12px; color: var(--muted); }
+.perf .v { font-weight: 650; font-variant-numeric: tabular-nums; }
+.perf .g { font-size: 12px; font-variant-numeric: tabular-nums; }
+.hbar { display: grid; grid-template-columns: minmax(90px, 160px) 1fr 70px; gap: 8px; align-items: center; margin: 6px 0; font-size: 14px; }
+.hbar .track { height: 10px; background: var(--panel2); border-radius: 0 4px 4px 0; overflow: hidden; }
+.hbar .fill { height: 100%; background: var(--series-1); border-radius: 0 4px 4px 0; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.grid2 .panel { margin-top: 0; }
+.privacy-btn { margin-left: auto; background: transparent; border: 1px solid var(--line); }

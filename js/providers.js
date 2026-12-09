@@ -314,11 +314,147 @@ const erapi = {
   },
 };
 
-export const PROVIDERS = { yahoo, twelvedata, alphavantage, finnhub, eodhd, stooq, coingecko, kraken, binance, coinbase, frankfurter, erapi };
+// ---------------------------------------------------------------- CryptoCompare
+
+const cryptocompare = {
+  id: 'cryptocompare', name: 'CryptoCompare', kinds: ['crypto'], needsKey: false, optionalKey: true, cors: 'yes',
+  keyUrl: 'https://www.cryptocompare.com/cryptopian/api-keys',
+  notes: 'Sem chave (opcional para limites mais altos). Cotações e histórico diário longo de cripto.',
+  supports: (i) => isCrypto(i),
+  keyParam: (ctx) => (ctx.key ? `&api_key=${encodeURIComponent(ctx.key)}` : ''),
+  async fetchQuotes(insts, ctx) {
+    const syms = insts.map((i) => i.overrides?.cryptocompare || i.symbol);
+    const d = await json(await ctx.get(`https://min-api.cryptocompare.com/data/pricemultifull?fsyms=${syms.join(',')}&tsyms=EUR${this.keyParam(ctx)}`, { cors: this.cors }));
+    if (d.Response === 'Error') throw new Error(d.Message || 'erro');
+    const out = new Map();
+    insts.forEach((inst, k) => {
+      const r = d.RAW?.[syms[k]]?.EUR;
+      if (r?.PRICE) out.set(inst.symbol, quote(r.PRICE, 'EUR', { prev: r.OPEN24HOUR, time: r.LASTUPDATE ? r.LASTUPDATE * 1000 : Date.now() }));
+    });
+    if (!out.size) throw new Error('sem dados');
+    return out;
+  },
+};
+
+// ---------------------------------------------------------------- Histórico diário
+// fetchHistory(inst, fromDate 'YYYY-MM-DD', ctx) -> { dates: [...], closes: [...], ccy }
+
+const toDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+const unix = (day) => Math.floor(Date.parse(day + 'T00:00:00Z') / 1000);
+
+function series(rows, ccy) {
+  // rows: [[day, close]] em qualquer ordem -> ordenado, sem duplicados, normalizado
+  const m = new Map();
+  for (const [d, c] of rows) if (c != null && isFinite(c) && c > 0) m.set(d, Number(c));
+  const dates = [...m.keys()].sort();
+  const factor = normalizeCurrency(1, ccy || 'EUR');
+  if (!dates.length) throw new Error('sem histórico');
+  return { dates, closes: dates.map((d) => m.get(d) * factor.price), ccy: factor.ccy };
+}
+
+yahoo.fetchHistory = async function (inst, from, ctx) {
+  const sym = isCrypto(inst) ? (inst.overrides?.yahoo || inst.symbol + '-EUR') : stockSymbol(inst, 'yahoo');
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?period1=${unix(from)}&period2=${Math.floor(Date.now() / 1000)}&interval=1d&events=div,split`;
+  const d = await json(await ctx.get(url, { cors: this.cors }));
+  const r = d?.chart?.result?.[0];
+  if (!r?.timestamp) throw new Error(d?.chart?.error?.description || 'sem histórico');
+  const off = r.meta.gmtoffset || 0;
+  const closes = r.indicators.quote[0].close;
+  return series(r.timestamp.map((t, k) => [toDay((t + off) * 1000), closes[k]]), r.meta.currency);
+};
+
+twelvedata.fetchHistory = async function (inst, from, ctx) {
+  let params;
+  if (isCrypto(inst)) params = `symbol=${encodeURIComponent(inst.symbol + '/EUR')}`;
+  else {
+    const s = stockSymbol(inst, 'twelvedata');
+    params = `symbol=${encodeURIComponent(s.symbol)}` + (s.exchange ? `&exchange=${encodeURIComponent(s.exchange)}` : '');
+  }
+  const d = await json(await ctx.get(`https://api.twelvedata.com/time_series?${params}&interval=1day&start_date=${from}&outputsize=5000&apikey=${ctx.key}`, { cors: this.cors }));
+  if (d.status === 'error') throw new Error(d.message || 'erro');
+  const ccy = d.meta?.currency || (isCrypto(inst) ? 'EUR' : MARKETS[marketOf(inst)].ccy);
+  return series((d.values || []).map((v) => [v.datetime.slice(0, 10), Number(v.close)]), ccy);
+};
+
+eodhd.fetchHistory = async function (inst, from, ctx) {
+  const d = await json(await ctx.get(`https://eodhd.com/api/eod/${encodeURIComponent(stockSymbol(inst, 'eodhd'))}?from=${from}&api_token=${ctx.key}&fmt=json`, { cors: this.cors }));
+  if (!Array.isArray(d)) throw new Error('sem histórico');
+  const M = MARKETS[marketOf(inst)];
+  return series(d.map((r) => [r.date, r.close]), M.pence ? 'GBp' : M.ccy);
+};
+
+alphavantage.fetchHistory = async function (inst, from, ctx) {
+  const d = await json(await ctx.get(`https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&outputsize=compact&symbol=${encodeURIComponent(stockSymbol(inst, 'alphavantage'))}&apikey=${ctx.key}`, { cors: this.cors }));
+  const ts = d['Time Series (Daily)'];
+  if (!ts) throw new Error(d.Note || d.Information || 'sem histórico');
+  const M = MARKETS[marketOf(inst)];
+  return series(Object.entries(ts).map(([day, v]) => [day, Number(v['4. close'])]), M.pence ? 'GBp' : M.ccy);
+};
+
+stooq.fetchHistory = async function (inst, from, ctx) {
+  const res = await ctx.get(`https://stooq.com/q/d/l/?s=${encodeURIComponent(stockSymbol(inst, 'stooq'))}&i=d&d1=${from.replace(/-/g, '')}&apikey=${ctx.key}`, { cors: this.cors });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const lines = (await res.text()).trim().split(/\r?\n/).slice(1);
+  const M = MARKETS[marketOf(inst)];
+  return series(lines.map((l) => { const c = l.split(','); return [c[0], Number(c[4])]; }), M.pence ? 'GBp' : M.ccy);
+};
+
+coingecko.fetchHistory = async function (inst, from, ctx) {
+  const id = cryptoId(inst, 'coingecko');
+  if (!id) throw new Error('id desconhecido');
+  const key = ctx.key ? `&x_cg_demo_api_key=${encodeURIComponent(ctx.key)}` : '';
+  // A API pública só dá 365 dias.
+  const d = await json(await ctx.get(`https://api.coingecko.com/api/v3/coins/${id}/market_chart?vs_currency=eur&days=365&interval=daily${key}`, { cors: this.cors }));
+  return series((d.prices || []).map(([t, p]) => [toDay(t), p]), 'EUR');
+};
+
+kraken.fetchHistory = async function (inst, from, ctx) {
+  const base = cryptoId(inst, 'kraken') || inst.symbol;
+  const d = await json(await ctx.get(`https://api.kraken.com/0/public/OHLC?pair=${base}EUR&interval=1440&since=${unix(from)}`, { cors: this.cors }));
+  if (d.error?.length) throw new Error(d.error[0]);
+  const rows = Object.entries(d.result || {}).find(([k]) => k !== 'last')?.[1] || [];
+  return series(rows.map((r) => [toDay(r[0] * 1000), Number(r[4])]), 'EUR');
+};
+
+binance.fetchHistory = async function (inst, from, ctx) {
+  const base = inst.overrides?.binance || inst.symbol;
+  for (const [q, ccy] of [['EUR', 'EUR'], ['USDT', 'USD']]) {
+    const rows = [];
+    let start = unix(from) * 1000;
+    for (let page = 0; page < 6; page++) {
+      const res = await ctx.get(`https://api.binance.com/api/v3/klines?symbol=${base}${q}&interval=1d&startTime=${start}&limit=1000`, { cors: this.cors });
+      if (res.status === 400) break;
+      const d = await json(res);
+      rows.push(...d.map((k) => [toDay(k[0]), Number(k[4])]));
+      if (d.length < 1000) break;
+      start = d[d.length - 1][0] + 86400000;
+    }
+    if (rows.length) return series(rows, ccy);
+  }
+  throw new Error('par inexistente');
+};
+
+cryptocompare.fetchHistory = async function (inst, from, ctx) {
+  const sym = inst.overrides?.cryptocompare || inst.symbol;
+  const rows = [];
+  let toTs = Math.floor(Date.now() / 1000);
+  const fromTs = unix(from);
+  for (let page = 0; page < 4 && toTs > fromTs; page++) {
+    const d = await json(await ctx.get(`https://min-api.cryptocompare.com/data/v2/histoday?fsym=${sym}&tsym=EUR&limit=2000&toTs=${toTs}${this.keyParam(ctx)}`, { cors: this.cors }));
+    if (d.Response === 'Error') throw new Error(d.Message || 'erro');
+    const arr = d.Data?.Data || [];
+    if (!arr.length) break;
+    rows.push(...arr.filter((r) => r.close > 0).map((r) => [toDay(r.time * 1000), r.close]));
+    toTs = arr[0].time - 86400;
+  }
+  return series(rows, 'EUR');
+};
+
+export const PROVIDERS = { yahoo, twelvedata, alphavantage, finnhub, eodhd, stooq, coingecko, cryptocompare, kraken, binance, coinbase, frankfurter, erapi };
 
 // Ordem por omissão (o utilizador pode reordenar nas definições).
 export const DEFAULT_ORDER = {
   stock: ['yahoo', 'twelvedata', 'eodhd', 'finnhub', 'alphavantage', 'stooq'],
-  crypto: ['coingecko', 'kraken', 'binance', 'coinbase', 'yahoo', 'twelvedata'],
+  crypto: ['coingecko', 'cryptocompare', 'kraken', 'binance', 'coinbase', 'yahoo', 'twelvedata'],
   fx: ['frankfurter', 'erapi', 'coinbase', 'yahoo', 'twelvedata', 'alphavantage'],
 };

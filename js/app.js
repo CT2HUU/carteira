@@ -5,13 +5,25 @@ import { computePortfolio, neededCurrencies, openInstruments } from './portfolio
 import { parseFile, mergeImport, txKey } from './importers.js';
 import { MARKETS, marketFromSymbol, marketOf, baseTicker } from './markets.js';
 import { fmtMoney, fmtNum, fmtPrice, fmtPct, fmtDate, fmtAge, esc, uid } from './util.js';
+import { refreshHistory, getHistory, clearHistory } from './history.js';
+import { PERIODS, buildSeries, periodReturn, periodSlice, assetPeriodChange, assetSlice } from './series.js';
+import { chartHtml, mountCharts } from './chart.js';
 
 const $app = document.getElementById('app');
-const ui = { busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '' };
+const ui = {
+  busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
+  chartPeriod: '1y', assetPeriod: '1y', col: 'total', broker: '', histBusy: false,
+};
 
 const KIND_LABEL = { stock: 'Ações e ETFs', crypto: 'Cripto', fx: 'Câmbios (base EUR)' };
 const TYPE_LABEL = { STOCK: 'Ação', FUND: 'ETF/Fundo', CRYPTO: 'Cripto' };
 const pnlClass = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+const HIDDEN = '•••••';
+
+// Valores monetários da carteira (escondidos no modo privado). Preços de mercado continuam visíveis.
+const hidden = () => !!store.settings.hideValues;
+const money = (v, ccy = 'EUR') => (hidden() ? HIDDEN : fmtMoney(v, ccy));
+const qtyFmt = (v) => (hidden() ? HIDDEN : fmtNum(v, 8));
 
 function toast(msg, ms = 3000) {
   const t = document.getElementById('toast');
@@ -21,27 +33,48 @@ function toast(msg, ms = 3000) {
   toast.t = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+// Transações filtradas pela corretora escolhida (as "carteiras" do Delta).
+const brokerOf = (t) => t.broker || 'Sem corretora';
+function viewData() {
+  if (!ui.broker) return store.data;
+  return { ...store.data, transactions: store.data.transactions.filter((t) => brokerOf(t) === ui.broker) };
+}
+function firstDates(data) {
+  const f = {};
+  for (const t of data.transactions) { const d = t.date.slice(0, 10); if (!f[t.symbol] || d < f[t.symbol]) f[t.symbol] = d; }
+  return f;
+}
+const watchInstruments = () => (store.data.watchlist || []).map((s) => store.data.instruments[s]).filter(Boolean);
+
 // ---------------------------------------------------------------- atualização de cotações
 
 async function refreshAll(force = false) {
   if (ui.busy) return;
   ui.busy = true; render();
   try {
-    const insts = openInstruments(store.data);
+    const insts = [...openInstruments(store.data), ...watchInstruments()];
     await refreshQuotes(insts, { force });
     const ccys = neededCurrencies(store.data, store.cache.quotes);
     await refreshFx(ccys, { force });
-    if (store.settings.costFx === 'historical' && store.data.transactions.length) {
-      const first = store.data.transactions.reduce((m, t) => (t.date < m ? t.date : m), '9999').slice(0, 10);
-      await ensureFxHistory(ccys, first);
+    const fd = firstDates(store.data);
+    if (store.data.transactions.length) {
+      const first = Object.values(fd).sort()[0];
+      await ensureFxHistory(ccys, first < '2000' ? '2000-01-01' : addDaysIso(first, -10));
     }
     ui.lastRefresh = Date.now();
+    ui.busy = false; render();
+    // histórico (mais lento): todos os ativos com transações + lista de observação
+    ui.histBusy = true; render();
+    const histInsts = [...new Set([...store.data.transactions.map((t) => t.symbol), ...(store.data.watchlist || [])])]
+      .map((s) => store.data.instruments[s]).filter(Boolean);
+    await refreshHistory(histInsts, fd);
   } catch (e) {
     toast('Erro ao atualizar: ' + e.message);
   } finally {
-    ui.busy = false; render();
+    ui.busy = false; ui.histBusy = false; render();
   }
 }
+const addDaysIso = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
 setInterval(() => {
   if (document.visibilityState !== 'visible') return;
@@ -51,67 +84,204 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && Date.now() - ui.lastRefresh > store.settings.refreshMin * 60000) refreshAll();
 });
 
+// ---------------------------------------------------------------- componentes
+
+function periodChips(act, current, keys = PERIODS.filter((p) => p.key !== '1d').map((p) => p.key)) {
+  return `<div class="chips">${keys.map((k) => {
+    const p = PERIODS.find((x) => x.key === k);
+    return `<button data-act="${act}" data-p="${k}" class="${current === k ? 'on' : ''}">${p.short}</button>`;
+  }).join('')}</div>`;
+}
+
+function portfolioChart(S) {
+  const pct = hidden();
+  const sl = periodSlice(S, ui.chartPeriod, pct);
+  const series = pct
+    ? [{ name: 'Ganho do período', values: sl.value, role: 'main' }]
+    : [{ name: 'Valor', values: sl.value, role: 'main' }, { name: 'Investido', values: sl.invested, role: 'ref' }];
+  const fmt = pct ? (v) => fmtPct(v) : (v) => fmtMoney(v, 'EUR', 0);
+  const fmtAxis = pct ? (v) => fmtPct(v) : (v) => compactEur(v);
+  return chartHtml({ days: sl.days, series, fmt, fmtAxis, title: 'Valor da carteira' });
+}
+
+function compactEur(v) {
+  return new Intl.NumberFormat('pt-PT', { notation: 'compact', maximumFractionDigits: 1 }).format(v) + ' €';
+}
+
+function perfGrid(S, totals) {
+  return `<div class="perf">${PERIODS.map((p) => {
+    let gain, pct, note = '';
+    if (p.key === '1d') { gain = totals.dayEUR; pct = totals.dayPct; }
+    else if (S) { const r = periodReturn(S, p.key); gain = r.gain; pct = r.pct; if (r.partial) note = ' title="A carteira é mais recente do que este período: conta desde o início."'; }
+    return `<div${note}><div class="label">${p.label}${note ? ' *' : ''}</div>
+      <div class="v ${pnlClass(pct)}">${pct != null && isFinite(pct) ? fmtPct(pct) : '—'}</div>
+      <div class="g ${pnlClass(gain)}">${gain != null && isFinite(gain) ? (hidden() ? '' : (gain > 0 ? '+' : '') + fmtMoney(gain)) : ''}</div></div>`;
+  }).join('')}</div>`;
+}
+
 // ---------------------------------------------------------------- vistas
 
 function viewPortfolio() {
-  const { holdings, totals } = computePortfolio(store.data, { quotes: store.cache.quotes, rate, costFx: store.settings.costFx });
   if (!store.data.transactions.length) {
     return `<h1>Carteira</h1>
       <div class="note">Ainda não há transações. <a href="#/importar">Importa a exportação do Delta</a> (CSV ou XLSX) ou uma cópia de segurança, ou <a href="#/nova">adiciona uma transação</a>.</div>`;
   }
+  const data = viewData();
+  const { holdings, totals } = computePortfolio(data, { quotes: store.cache.quotes, rate, costFx: store.settings.costFx });
+  const S = buildSeries(data, { rate, liveValueEUR: totals.missingQuotes ? null : totals.valueEUR, costFx: store.settings.costFx });
   const ttl = store.settings.refreshMin * 60000;
   let list = holdings.filter((h) => ui.showClosed || !h.closed);
+  const colVal = (h) => (ui.col === 'total' ? h.plPct : assetPeriodChange(h.symbol, ui.col, h.quote));
   const sorters = {
     value: (a, b) => (b.valueEUR ?? -1) - (a.valueEUR ?? -1),
     pl: (a, b) => (b.plEUR ?? -Infinity) - (a.plEUR ?? -Infinity),
-    plPct: (a, b) => (b.plPct ?? -Infinity) - (a.plPct ?? -Infinity),
+    plPct: (a, b) => (colVal(b) ?? -Infinity) - (colVal(a) ?? -Infinity),
     day: (a, b) => (b.dayPct ?? -Infinity) - (a.dayPct ?? -Infinity),
     symbol: (a, b) => a.symbol.localeCompare(b.symbol),
   };
   list = list.sort(sorters[ui.sort] || sorters.value);
   const closedCount = holdings.filter((h) => h.closed).length;
-  const fxInfo = store.cache.fx ? Object.entries(store.cache.fx.rates).map(([c, r]) => `EUR/${c} ${fmtNum(r, 4)}`).join(' · ') : '';
+  const brokers = [...new Set(store.data.transactions.map(brokerOf))].sort();
+  const missingHist = holdings.filter((h) => !h.closed && !getHistory(h.symbol)?.dates?.length).map((h) => h.symbol);
 
   const rows = list.map((h) => {
     const q = h.quote;
     const stale = q && Date.now() - q.fetchedAt > ttl * 3;
     const ccy = h.inst.currency;
+    let colHtml;
+    if (h.closed) colHtml = `<span class="${pnlClass(h.realizedEUR)}">${money(h.realizedEUR)}</span><div class="small muted">realizado</div>`;
+    else if (ui.col === 'total') colHtml = `<span class="${pnlClass(h.plEUR)}">${hidden() ? fmtPct(h.plPct) : money(h.plEUR)}</span><div class="small ${pnlClass(h.plEUR)}">${hidden() ? '' : fmtPct(h.plPct)}</div>`;
+    else { const c = colVal(h); colHtml = `<span class="${pnlClass(c)}">${fmtPct(c)}</span>`; }
     return `<tr class="click" data-go="#/ativo/${encodeURIComponent(h.symbol)}">
       <td><div class="sym">${esc(h.symbol)}${q ? `<span class="badge hide-sm${stale ? ' stale' : ''}" title="Fonte: ${esc(PROVIDERS[q.source]?.name || q.source)} · cotação de ${new Date(q.time).toLocaleString('pt-PT')}">${esc(PROVIDERS[q.source]?.name || q.source)}</span>` : (h.closed ? '<span class="badge">fechada</span>' : '<span class="badge err">sem cotação</span>')}</div>
         <div class="name">${esc(h.inst.name)}</div>
         <div class="small only-sm">${h.priceLocal != null ? fmtPrice(h.priceLocal, ccy) : ''} <span class="${pnlClass(h.dayPct)}">${h.dayPct != null ? fmtPct(h.dayPct) : ''}</span></div></td>
-      <td class="num hide-sm">${fmtNum(h.qty, 8)}</td>
+      <td class="num hide-sm">${qtyFmt(h.qty)}</td>
       <td class="num hide-sm">${h.priceLocal != null ? fmtPrice(h.priceLocal, ccy) : '—'}<div class="small ${pnlClass(h.dayPct)}">${h.dayPct != null ? fmtPct(h.dayPct) : ''}</div></td>
       <td class="num hide-sm">${h.avgLocal != null ? fmtPrice(h.avgLocal, ccy) : '—'}</td>
-      <td class="num">${h.closed ? '—' : fmtMoney(h.valueEUR)}<div class="small muted hide-sm">${ccy !== 'EUR' && h.valueLocal != null ? fmtMoney(h.valueLocal, ccy) : ''}</div></td>
-      <td class="num ${pnlClass(h.closed ? h.realizedEUR : h.plEUR)}">${h.closed ? fmtMoney(h.realizedEUR) + '<div class="small">realizado</div>' : `${fmtMoney(h.plEUR)}<div class="small">${fmtPct(h.plPct)}</div>`}</td>
+      <td class="num">${h.closed ? '—' : money(h.valueEUR)}<div class="small muted hide-sm">${ccy !== 'EUR' && h.valueLocal != null && !hidden() ? fmtMoney(h.valueLocal, ccy) : ''}</div></td>
+      <td class="num">${colHtml}</td>
       <td class="num hide-sm">${h.weight != null ? `${fmtPct(h.weight).replace('+', '')}<span class="weight"><i style="width:${(h.weight * 100).toFixed(1)}%"></i></span>` : ''}</td>
     </tr>`;
   }).join('');
+  const colLabel = ui.col === 'total' ? 'G/P' : `Var. ${PERIODS.find((p) => p.key === ui.col).short}`;
 
-  return `<h1>Carteira</h1>
+  return `<h1>Carteira${ui.broker ? ` <span class="muted small">${esc(ui.broker)}</span>` : ''}</h1>
+    ${brokers.length > 1 ? `<div class="bar"><select data-act="broker" style="width:auto"><option value="">Todas as corretoras</option>${brokers.map((b) => `<option ${ui.broker === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>` : ''}
     <div class="cards">
-      <div class="card"><div class="label">Valor atual</div><div class="value">${fmtMoney(totals.valueEUR)}</div><div class="sub muted">${holdings.filter((h) => !h.closed).length} posições</div></div>
-      <div class="card"><div class="label">Investido</div><div class="value">${fmtMoney(totals.costEUR)}</div><div class="sub muted">comissões ${fmtMoney(totals.feesEUR)}</div></div>
-      <div class="card"><div class="label">Ganho/perda</div><div class="value ${pnlClass(totals.plEUR)}">${fmtMoney(totals.plEUR)}</div><div class="sub ${pnlClass(totals.plEUR)}">${fmtPct(totals.plPct)}</div></div>
-      <div class="card"><div class="label">Hoje</div><div class="value ${pnlClass(totals.dayEUR)}">${fmtMoney(totals.dayEUR)}</div><div class="sub ${pnlClass(totals.dayEUR)}">${fmtPct(totals.dayPct)}</div></div>
+      <div class="card"><div class="label">Valor atual</div><div class="value">${money(totals.valueEUR)}</div><div class="sub muted">${holdings.filter((h) => !h.closed).length} posições</div></div>
+      <div class="card"><div class="label">Investido</div><div class="value">${money(totals.costEUR)}</div><div class="sub muted">comissões ${money(totals.feesEUR)}</div></div>
+      <div class="card"><div class="label">Ganho/perda</div><div class="value ${pnlClass(totals.plEUR)}">${hidden() ? fmtPct(totals.plPct) : money(totals.plEUR)}</div><div class="sub ${pnlClass(totals.plEUR)}">${hidden() ? '' : fmtPct(totals.plPct)}</div></div>
+      <div class="card"><div class="label">Hoje</div><div class="value ${pnlClass(totals.dayEUR)}">${hidden() ? fmtPct(totals.dayPct) : money(totals.dayEUR)}</div><div class="sub ${pnlClass(totals.dayEUR)}">${hidden() ? '' : fmtPct(totals.dayPct)}</div></div>
     </div>
     ${totals.missingQuotes ? `<div class="note warn">${totals.missingQuotes} posição(ões) sem cotação, por isso não entram nos totais. Vê <a href="#/fontes">Fontes</a> (precisas do proxy ou de uma chave para ações/ETFs).</div>` : ''}
+    <div class="panel">
+      <div class="bar" style="margin:0 0 8px"><strong>${hidden() ? 'Ganho no período' : 'Valor da carteira'}</strong><span class="grow"></span>${periodChips('chart-period', ui.chartPeriod)}</div>
+      ${S ? portfolioChart(S) : ''}
+      ${perfGrid(S, totals)}
+      ${missingHist.length ? `<p class="small muted">${ui.histBusy ? 'A carregar histórico…' : `Sem histórico para ${esc(missingHist.join(', '))}: o gráfico usa o preço de compra para esses ativos.`}</p>` : (ui.histBusy ? '<p class="small muted">A atualizar histórico…</p>' : '')}
+    </div>
     <div class="bar">
       <button class="primary" data-act="refresh" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'A atualizar…' : 'Atualizar'}</button>
       <span class="small muted">Atualizado ${fmtAge(ui.lastRefresh || Math.max(0, ...Object.values(store.cache.quotes).map((q) => q.fetchedAt)))}</span>
       <span class="grow"></span>
+      <select data-act="col" style="width:auto" title="Coluna de variação">
+        <option value="total" ${ui.col === 'total' ? 'selected' : ''}>Mostrar: G/P total</option>
+        ${PERIODS.map((p) => `<option value="${p.key}" ${ui.col === p.key ? 'selected' : ''}>Mostrar: variação ${p.label.toLowerCase()}</option>`).join('')}
+      </select>
       <select data-act="sort" style="width:auto">
-        ${[['value', 'Ordenar: valor'], ['pl', 'G/P €'], ['plPct', 'G/P %'], ['day', 'Hoje %'], ['symbol', 'Símbolo']].map(([v, l]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
+        ${[['value', 'Ordenar: valor'], ['pl', 'Ordenar: G/P €'], ['plPct', `Ordenar: ${colLabel} %`], ['day', 'Ordenar: hoje %'], ['symbol', 'Ordenar: símbolo']].map(([v, l]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select>
       ${closedCount ? `<label class="small"><input type="checkbox" data-act="closed" ${ui.showClosed ? 'checked' : ''}> fechadas (${closedCount})</label>` : ''}
       <a class="btn" href="#/nova">+ Transação</a>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>Ativo</th><th class="num hide-sm">Qtd</th><th class="num hide-sm">Preço</th><th class="num hide-sm">Preço médio</th><th class="num">Valor</th><th class="num">G/P</th><th class="num hide-sm">Peso</th></tr></thead>
+      <thead><tr><th>Ativo</th><th class="num hide-sm">Qtd</th><th class="num hide-sm">Preço</th><th class="num hide-sm">Preço médio</th><th class="num">Valor</th><th class="num">${colLabel}</th><th class="num hide-sm">Peso</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    <p class="small muted">Valores em EUR. Custo em EUR ${store.settings.costFx === 'historical' ? 'ao câmbio da data de cada compra (BCE)' : 'ao câmbio atual'}. ${esc(fxInfo)}${totals.realizedEUR ? ` · Realizado: ${fmtMoney(totals.realizedEUR)}` : ''}</p>`;
+    <p class="small muted">Valores em EUR. Custo em EUR ${store.settings.costFx === 'historical' ? 'ao câmbio da data de cada compra (BCE)' : 'ao câmbio atual'}. Variação por período: ganho do período ÷ (valor no início + compras no período).${totals.realizedEUR && !hidden() ? ` Realizado: ${fmtMoney(totals.realizedEUR)}.` : ''}</p>`;
+}
+
+function hbars(rows) {
+  const max = Math.max(...rows.map((r) => r[1]), 0) || 1;
+  return rows.map(([label, v, extra]) => `<div class="hbar"><span title="${esc(label)}">${esc(label)}</span><div class="track"><div class="fill" style="width:${((v / max) * 100).toFixed(1)}%"></div></div><span class="num">${extra}</span></div>`).join('');
+}
+
+function viewAnalysis() {
+  const data = viewData();
+  if (!data.transactions.length) return '<h1>Análise</h1><p class="muted">Sem transações.</p>';
+  const { holdings, totals } = computePortfolio(data, { quotes: store.cache.quotes, rate, costFx: store.settings.costFx });
+  const open = holdings.filter((h) => !h.closed && h.valueEUR != null);
+  const group = (fn) => {
+    const m = new Map();
+    for (const h of open) m.set(fn(h), (m.get(fn(h)) || 0) + h.valueEUR);
+    return [...m].sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, v, fmtPct(v / totals.valueEUR).replace('+', '')]);
+  };
+  const byType = group((h) => TYPE_LABEL[h.inst.type] || h.inst.type);
+  const byCcy = group((h) => h.inst.currency);
+  const byMarket = group((h) => MARKETS[marketOf(h.inst)]?.name || '?');
+  const byAsset = open.sort((a, b) => b.valueEUR - a.valueEUR).slice(0, 10).map((h) => [h.symbol, h.valueEUR, fmtPct(h.weight).replace('+', '')]);
+  const movers = open.filter((h) => h.dayPct != null).sort((a, b) => b.dayPct - a.dayPct);
+  const best = open.filter((h) => h.plPct != null).sort((a, b) => b.plPct - a.plPct);
+  const moverRow = (h, v) => `<tr class="click" data-go="#/ativo/${encodeURIComponent(h.symbol)}"><td class="sym">${esc(h.symbol)}<div class="name">${esc(h.inst.name)}</div></td><td class="num ${pnlClass(v)}">${fmtPct(v)}</td></tr>`;
+  // comissões por ano e corretora
+  const feesYear = new Map(), feesBroker = new Map();
+  for (const t of data.transactions) {
+    if (!t.fee) continue;
+    const r = rate(t.feeCcy || t.ccy, t.date.slice(0, 10)) || rate(t.feeCcy || t.ccy);
+    const eur = r ? t.fee / r : 0;
+    feesYear.set(t.date.slice(0, 4), (feesYear.get(t.date.slice(0, 4)) || 0) + eur);
+    feesBroker.set(brokerOf(t), (feesBroker.get(brokerOf(t)) || 0) + eur);
+  }
+  const tradesYear = new Map();
+  for (const t of data.transactions) tradesYear.set(t.date.slice(0, 4), (tradesYear.get(t.date.slice(0, 4)) || 0) + 1);
+  const valueLabel = (rows) => rows.map(([k, v, pct]) => [k, v, hidden() ? pct : `${pct}`]);
+
+  return `<h1>Análise</h1>
+    <div class="grid2">
+      <div class="panel"><strong>Por classe</strong>${hbars(valueLabel(byType))}</div>
+      <div class="panel"><strong>Por moeda</strong>${hbars(valueLabel(byCcy))}</div>
+      <div class="panel"><strong>Por mercado</strong>${hbars(valueLabel(byMarket))}</div>
+      <div class="panel"><strong>Maiores posições</strong>${hbars(valueLabel(byAsset))}</div>
+    </div>
+    <h2>Destaques</h2>
+    <div class="grid2">
+      <div><table><thead><tr><th>Maiores subidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(0, 3).map((h) => moverRow(h, h.dayPct)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Maiores descidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(-3).reverse().map((h) => moverRow(h, h.dayPct)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Melhores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(0, 3).map((h) => moverRow(h, h.plPct)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Piores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(-3).reverse().map((h) => moverRow(h, h.plPct)).join('')}</tbody></table></div>
+    </div>
+    <h2>Comissões e atividade</h2>
+    <div class="grid2">
+      <div class="panel"><strong>Comissões por ano</strong>${hbars([...feesYear].sort().map(([y, v]) => [y, v, money(v)]))}</div>
+      <div class="panel"><strong>Comissões por corretora</strong>${hbars([...feesBroker].sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, v, money(v)]))}</div>
+      <div class="panel"><strong>Transações por ano</strong>${hbars([...tradesYear].sort().map(([y, v]) => [y, v, String(v)]))}</div>
+      <div class="panel"><strong>Resumo</strong>
+        <p class="small">Investido: <strong>${money(totals.costEUR)}</strong><br>Ganho não realizado: <strong class="${pnlClass(totals.plEUR)}">${hidden() ? fmtPct(totals.plPct) : money(totals.plEUR)}</strong><br>Ganho realizado: <strong>${money(totals.realizedEUR)}</strong><br>Comissões totais: <strong>${money(totals.feesEUR)}</strong></p></div>
+    </div>`;
+}
+
+function viewWatchlist() {
+  const list = watchInstruments();
+  const rows = list.map((i) => {
+    const q = store.cache.quotes[i.symbol];
+    const ch = (k) => assetPeriodChange(i.symbol, k, q);
+    return `<tr class="click" data-go="#/ativo/${encodeURIComponent(i.symbol)}">
+      <td><div class="sym">${esc(i.symbol)}</div><div class="name">${esc(i.name)}</div></td>
+      <td class="num">${q ? fmtPrice(q.price, q.ccy) : '—'}</td>
+      ${['1d', 'mtd', 'ytd', '1y'].map((k, n) => `<td class="num ${pnlClass(ch(k))} ${n > 1 ? 'hide-sm' : ''}">${fmtPct(ch(k))}</td>`).join('')}
+      <td class="num"><button class="icon danger" data-act="unwatch" data-sym="${esc(i.symbol)}" title="Remover">✕</button></td></tr>`;
+  }).join('');
+  return `<h1>Observar</h1>
+    <p class="muted small">Ativos que queres seguir sem os teres na carteira. Sem limite.</p>
+    <form class="form" data-form="watch">
+      <label>Símbolo<input name="symbol" placeholder="ex.: NVDA, ASML.AS, SOL" required autocapitalize="characters"></label>
+      <label>Classe<select name="itype">${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+      <label>Mercado<select name="market">${Object.entries(MARKETS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}</select></label>
+      <label>Nome<input name="name" placeholder="opcional"></label>
+      <div class="full"><button class="primary">Adicionar</button></div>
+    </form>
+    ${list.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Ativo</th><th class="num">Preço</th><th class="num">Hoje</th><th class="num">Mês</th><th class="num hide-sm">Ano</th><th class="num hide-sm">1 ano</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}`;
 }
 
 function viewInstrument(sym) {
@@ -122,16 +292,28 @@ function viewInstrument(sym) {
   const q = store.cache.quotes[sym];
   const t = trail.get(sym) || [];
   const txs = store.data.transactions.filter((x) => x.symbol === sym).sort((a, b) => b.date.localeCompare(a.date));
-  const ovKeys = inst.type === 'CRYPTO' ? ['coingecko', 'kraken', 'binance', 'coinbase', 'yahoo'] : ['yahoo', 'twelvedata', 'eodhd', 'alphavantage', 'finnhub', 'stooq'];
+  const hist = getHistory(sym);
+  const ovKeys = inst.type === 'CRYPTO' ? ['coingecko', 'cryptocompare', 'kraken', 'binance', 'coinbase', 'yahoo'] : ['yahoo', 'twelvedata', 'eodhd', 'alphavantage', 'finnhub', 'stooq'];
+  const sl = assetSlice(sym, ui.assetPeriod, q);
+  const inWatch = (store.data.watchlist || []).includes(sym);
   return `<p><a href="#/">← Carteira</a></p>
     <h1>${esc(sym)} <span class="muted small">${esc(inst.name)}</span></h1>
     <div class="cards">
-      <div class="card"><div class="label">Quantidade</div><div class="value">${fmtNum(h?.qty, 8)}</div><div class="sub muted">preço médio ${fmtPrice(h?.avgLocal, inst.currency)}</div></div>
-      <div class="card"><div class="label">Cotação</div><div class="value">${q ? fmtPrice(q.price, q.ccy) : '—'}</div><div class="sub muted">${q ? `${esc(PROVIDERS[q.source]?.name || q.source)} · ${new Date(q.time).toLocaleString('pt-PT')}` : 'sem cotação'}</div></div>
-      <div class="card"><div class="label">Valor</div><div class="value">${fmtMoney(h?.valueEUR)}</div><div class="sub muted">custo ${fmtMoney(h?.costEUR)}</div></div>
-      <div class="card"><div class="label">Ganho/perda</div><div class="value ${pnlClass(h?.plEUR)}">${fmtMoney(h?.plEUR)}</div><div class="sub ${pnlClass(h?.plEUR)}">${fmtPct(h?.plPct)}${h?.realizedEUR ? ` · realizado ${fmtMoney(h.realizedEUR)}` : ''}</div></div>
+      <div class="card"><div class="label">Cotação</div><div class="value">${q ? fmtPrice(q.price, q.ccy) : '—'}</div><div class="sub ${pnlClass(h?.dayPct ?? (q?.prev ? q.price / q.prev - 1 : null))}">${q?.prev ? fmtPct(q.price / q.prev - 1) + ' hoje' : ''}</div></div>
+      ${h && h.txCount ? `
+      <div class="card"><div class="label">Quantidade</div><div class="value">${qtyFmt(h.qty)}</div><div class="sub muted">preço médio ${fmtPrice(h.avgLocal, inst.currency)}</div></div>
+      <div class="card"><div class="label">Valor</div><div class="value">${money(h.valueEUR)}</div><div class="sub muted">custo ${money(h.costEUR)}</div></div>
+      <div class="card"><div class="label">Ganho/perda</div><div class="value ${pnlClass(h.plEUR)}">${hidden() ? fmtPct(h.plPct) : money(h.plEUR)}</div><div class="sub ${pnlClass(h.plEUR)}">${hidden() ? '' : fmtPct(h.plPct)}${h.realizedEUR && !hidden() ? ` · realizado ${fmtMoney(h.realizedEUR)}` : ''}</div></div>` : ''}
     </div>
-    ${t.length ? `<p class="small muted">Última tentativa: ${t.map((x) => `${esc(PROVIDERS[x.provider]?.name)} ${x.ok ? '✓' : '✗ ' + esc(x.error)}`).join(' → ')}</p>` : ''}
+    <div class="panel">
+      <div class="bar" style="margin:0 0 8px"><strong>Preço</strong><span class="grow"></span>${periodChips('asset-period', ui.assetPeriod)}</div>
+      ${sl ? chartHtml({ days: sl.days, series: [{ name: 'Preço', values: sl.value, role: 'main' }], fmt: (v) => fmtPrice(v, sl.ccy), title: 'Preço de ' + sym }) : `<p class="small muted">${ui.histBusy ? 'A carregar histórico…' : 'Sem histórico disponível' + (hist?.errors?.length ? ': ' + esc(hist.errors.join(' · ')) : '.')}</p>`}
+      <div class="perf">${PERIODS.map((p) => { const c = assetPeriodChange(sym, p.key, q); return `<div><div class="label">${p.label}</div><div class="v ${pnlClass(c)}">${fmtPct(c)}</div></div>`; }).join('')}</div>
+      ${hist?.source ? `<p class="small muted">Histórico: ${esc(PROVIDERS[hist.source]?.name || hist.source)}, desde ${fmtDate(hist.dates[0])}${hist.partial ? ' (parcial)' : ''}.</p>` : ''}
+    </div>
+    ${t.length ? `<p class="small muted">Última cotação: ${t.map((x) => `${esc(PROVIDERS[x.provider]?.name)} ${x.ok ? '✓' : '✗ ' + esc(x.error)}`).join(' → ')}</p>` : ''}
+    <div class="bar"><button data-act="${inWatch ? 'unwatch' : 'watch'}" data-sym="${esc(sym)}">${inWatch ? '★ Na lista de observação' : '☆ Observar'}</button></div>
+    ${txs.length ? `<h2>Transações</h2>${txTable(txs)}` : ''}
     <h2>Dados do ativo</h2>
     <form class="form" data-form="instrument" data-sym="${esc(sym)}">
       <label class="full">Nome<input name="name" value="${esc(inst.name)}"></label>
@@ -141,9 +323,7 @@ function viewInstrument(sym) {
       <div class="full small muted">Símbolo noutras fontes (deixa vazio para automático):</div>
       ${ovKeys.map((k) => `<label>${esc(PROVIDERS[k].name)}<input name="ov_${k}" value="${esc(inst.overrides?.[k] || '')}" placeholder="auto"></label>`).join('')}
       <div class="full"><button class="primary">Guardar</button></div>
-    </form>
-    <h2>Transações</h2>
-    ${txTable(txs)}`;
+    </form>`;
 }
 
 function txTable(txs) {
@@ -154,9 +334,9 @@ function txTable(txs) {
       <td>${fmtDate(t.date)}</td>
       <td><a href="#/ativo/${encodeURIComponent(t.symbol)}" class="sym">${esc(t.symbol)}</a>${t.broker ? `<div class="name">${esc(t.broker)}</div>` : ''}</td>
       <td>${t.type === 'BUY' ? 'Compra' : '<span class="down">Venda</span>'}</td>
-      <td class="num">${fmtNum(t.qty, 8)}</td>
+      <td class="num">${qtyFmt(t.qty)}</td>
       <td class="num hide-sm">${fmtPrice(t.total / t.qty, t.ccy)}</td>
-      <td class="num">${fmtMoney(t.total, t.ccy)}</td>
+      <td class="num">${money(t.total, t.ccy)}</td>
       <td class="num hide-sm">${t.fee ? fmtMoney(t.fee, t.feeCcy || t.ccy) : ''}</td>
       <td class="num"><a class="btn icon" href="#/nova/${encodeURIComponent(t.id)}" title="Editar">✎</a> <button class="icon danger" data-act="deltx" data-id="${esc(t.id)}" title="Apagar">✕</button></td>
     </tr>`).join('')}</tbody></table></div>`;
@@ -273,18 +453,28 @@ function render() {
   const { page, arg } = route();
   const views = {
     carteira: viewPortfolio, transacoes: viewTransactions, importar: viewImport, fontes: viewSources,
+    analise: viewAnalysis, observar: viewWatchlist,
     ativo: () => viewInstrument(arg), nova: () => viewTxForm(arg),
   };
   // Não re-renderizar formulários enquanto o utilizador escreve.
   const active = document.activeElement;
-  if (active && $app.contains(active) && active.matches('input:not([type=checkbox]),textarea') && ['fontes', 'nova', 'ativo'].includes(page) && $app.dataset.page === page + arg) {
+  if (active && $app.contains(active) && active.matches('input:not([type=checkbox]),textarea') && ['fontes', 'nova', 'ativo', 'observar'].includes(page) && $app.dataset.page === page + arg) {
     return;
   }
   $app.dataset.page = page + arg;
   $app.innerHTML = (views[page] || viewPortfolio)();
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'ativo' ? 'carteira' : page === 'nova' ? 'transacoes' : page)));
   if (page === 'nova') updateTotalHint();
+  mountCharts($app);
+  const pb = document.getElementById('privacy');
+  pb.setAttribute('aria-pressed', String(hidden()));
+  pb.textContent = hidden() ? '🙈' : '👁';
 }
+
+document.getElementById('privacy').addEventListener('click', () => {
+  store.settings.hideValues = !store.settings.hideValues;
+  store.saveSettings();
+});
 
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); $app.dataset.page = ''; render(); });
 
@@ -298,6 +488,15 @@ $app.addEventListener('click', async (e) => {
   const act = el.dataset.act;
   const s = store.settings;
   if (act === 'refresh') refreshAll(true);
+  else if (act === 'chart-period') { ui.chartPeriod = el.dataset.p; render(); }
+  else if (act === 'asset-period') { ui.assetPeriod = el.dataset.p; render(); }
+  else if (act === 'watch' || act === 'unwatch') {
+    const w = new Set(store.data.watchlist || []);
+    if (act === 'watch') w.add(el.dataset.sym); else w.delete(el.dataset.sym);
+    store.data.watchlist = [...w];
+    store.saveData();
+    if (act === 'watch') refreshAll();
+  }
   else if (act === 'up' || act === 'down') {
     const arr = s.order[el.dataset.kind];
     const i = Number(el.dataset.i), j = act === 'up' ? i - 1 : i + 1;
@@ -334,6 +533,7 @@ $app.addEventListener('click', async (e) => {
   } else if (act === 'reset') {
     if (!confirm('Apagar TODAS as transações, definições e chaves deste dispositivo? Faz primeiro uma cópia de segurança.')) return;
     store.resetAll();
+    clearHistory();
     toast('Dados apagados.');
   }
 });
@@ -342,6 +542,8 @@ $app.addEventListener('change', async (e) => {
   const el = e.target;
   const s = store.settings;
   if (el.dataset.act === 'sort') { ui.sort = el.value; render(); }
+  else if (el.dataset.act === 'col') { ui.col = el.value; render(); }
+  else if (el.dataset.act === 'broker') { ui.broker = el.value; render(); }
   else if (el.dataset.act === 'closed') { ui.showClosed = el.checked; render(); }
   else if (el.dataset.act === 'toggle') { if (el.checked) delete s.disabled[el.dataset.id]; else s.disabled[el.dataset.id] = true; store.saveSettings(); }
   else if (el.dataset.act === 'file' && el.files[0]) handleFile(el.files[0]);
@@ -385,6 +587,21 @@ $app.addEventListener('submit', (e) => {
     toast('Guardado.');
     refreshAll(true);
   } else if (f.dataset.form === 'tx') saveTx(f, fd);
+  else if (f.dataset.form === 'watch') {
+    const itype = fd.itype;
+    let market = itype === 'CRYPTO' ? 'CRYPTO' : fd.market === 'CRYPTO' ? 'US' : fd.market;
+    let symbol = fd.symbol.trim().toUpperCase();
+    if (itype === 'CRYPTO') symbol = symbol.replace(/[-/](EUR|USD|USDT)$/, '');
+    else if (/\.[A-Z]{1,2}$/.test(symbol)) market = marketFromSymbol(symbol);
+    else if (MARKETS[market].suffix) symbol += MARKETS[market].suffix;
+    if (!store.data.instruments[symbol]) {
+      store.data.instruments[symbol] = { symbol, name: fd.name.trim() || baseTicker(symbol), type: itype, market, currency: MARKETS[market].ccy, exchange: MARKETS[market].name, overrides: {} };
+    }
+    store.data.watchlist = [...new Set([...(store.data.watchlist || []), symbol])];
+    store.saveData();
+    toast(`${symbol} adicionado.`);
+    refreshAll();
+  }
 });
 
 function prefillFromSymbol(form) {
