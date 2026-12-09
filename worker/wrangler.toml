@@ -1,0 +1,7 @@
+name = "carteira-proxy"
+main = "proxy.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Restringe o proxy à tua app (recomendado). Separa várias origens por vírgulas.
+ALLOWED_ORIGINS = "https://ct2huu.github.io"

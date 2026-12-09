@@ -1,0 +1,54 @@
+# Carteira
+
+Carteira de investimentos pessoal, em português, que corre no browser (PWA). Substitui o
+eToro Delta sem anúncios nem limite de instrumentos.
+
+- **Os dados ficam só no teu dispositivo** (localStorage). Nada é enviado para servidores
+  além dos pedidos de cotações. Faz cópias de segurança em *Importar → Descarregar cópia*.
+- Importa a exportação do **Delta** (CSV ou XLSX) e cópias de segurança JSON; transações
+  repetidas são ignoradas.
+- Transações manuais (compras e vendas, comissões noutra moeda), custo médio, G/P em EUR
+  com câmbio histórico do BCE, variação do dia, peso de cada posição.
+- Instala-se como app no telemóvel (*Adicionar ao ecrã principal*) e abre offline com as
+  últimas cotações.
+
+## Fontes de cotações com fallback
+
+Para cada tipo de ativo a app percorre uma lista de fontes por ordem (configurável em
+*Fontes*). O que uma fonte não conseguir dar passa para a seguinte; uma fonte que falha fica
+em pausa com recuo exponencial (1 → 60 min). Cada cotação mostra de que fonte veio.
+
+| Tipo | Fontes (ordem por omissão) |
+|---|---|
+| Ações e ETFs | Yahoo Finance¹ → Twelve Data² → EODHD² → Finnhub² → Alpha Vantage² → Stooq¹² |
+| Cripto | CoinGecko → Kraken → Binance → Coinbase → Yahoo¹ → Twelve Data² |
+| Câmbios (EUR) | Frankfurter/BCE → ExchangeRate-API → Coinbase → Yahoo¹ → Twelve Data² → Alpha Vantage² |
+
+¹ Precisa do proxy (o browser bloqueia por CORS). ² Precisa de chave de API grátis.
+
+Cobertura por bolsa (planos grátis, aproximada):
+
+| | EUA | Lisboa | Londres | Amesterdão | Xetra |
+|---|---|---|---|---|---|
+| Yahoo (proxy) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Twelve Data | ✓ | plano pago | plano pago | plano pago | plano pago |
+| EODHD (20/dia) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Finnhub | ✓ | | | | |
+| Alpha Vantage (25/dia) | ✓ | | ✓ | ✓ | ✓ |
+| Stooq (proxy + chave) | ✓ | | ✓ | | ✓ |
+
+### Proxy
+
+O Yahoo Finance é a fonte mais completa, mas não aceita pedidos diretos do browser. A pasta
+[`worker/`](worker/) tem um proxy de ~60 linhas para o Cloudflare Workers (grátis), com lista
+fechada de anfitriões. Instruções em [`worker/README.md`](worker/README.md).
+
+## Desenvolvimento
+
+Sem dependências nem passo de build: HTML, CSS e módulos JavaScript.
+
+```sh
+npx http-server -c-1 .
+```
+
+Publicado com GitHub Pages a partir da raiz do ramo `main`.

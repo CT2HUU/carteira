@@ -1,0 +1,6 @@
+# Nunca guardar dados pessoais no repositório
+*.xlsx
+*.csv
+carteira-*.json
+node_modules/
+.wrangler/
