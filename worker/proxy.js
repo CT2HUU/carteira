@@ -36,8 +36,12 @@ export default {
     if (!okOrigin) return new Response('Origem não autorizada', { status: 403, headers: cors });
 
     const target = new URL(request.url).searchParams.get('url');
+    // Sem ?url= responde com um "estou vivo" que a app usa no botão "Testar proxy".
+    if (!target) {
+      return new Response(JSON.stringify({ ok: true, proxy: 'carteira', version: 2 }), { headers: { ...cors, 'Content-Type': 'application/json' } });
+    }
     let url;
-    try { url = new URL(target); } catch { return new Response('Falta ?url=', { status: 400, headers: cors }); }
+    try { url = new URL(target); } catch { return new Response('URL inválido', { status: 400, headers: cors }); }
     if (url.protocol !== 'https:' || !ALLOWED_HOSTS.has(url.hostname)) {
       return new Response('Anfitrião não autorizado', { status: 403, headers: cors });
     }
@@ -46,13 +50,21 @@ export default {
     const key = new Request(url.toString());
     let res = await cache.match(key);
     if (!res) {
-      const upstream = await fetch(url.toString(), {
+      const get = (u) => fetch(u, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
           Accept: 'application/json,text/csv,text/plain,*/*',
+          'Accept-Language': 'en-US,en;q=0.9',
         },
         cf: { cacheTtl: CACHE_SECONDS, cacheEverything: true },
       });
+      let upstream = await get(url.toString());
+      // O Yahoo tem dois servidores; se um recusar, tenta o outro.
+      if (!upstream.ok && url.hostname === 'query1.finance.yahoo.com') {
+        const alt = new URL(url); alt.hostname = 'query2.finance.yahoo.com';
+        const r2 = await get(alt.toString());
+        if (r2.ok) upstream = r2;
+      }
       res = new Response(upstream.body, upstream);
       res.headers.set('Cache-Control', `public, max-age=${CACHE_SECONDS}`);
       res.headers.delete('Set-Cookie');

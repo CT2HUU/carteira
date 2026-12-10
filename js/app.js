@@ -440,7 +440,7 @@ function viewSources() {
     <p class="muted">Para cada tipo de ativo, a app tenta as fontes por esta ordem. Se uma falhar (ou não tiver o ativo), passa à seguinte; uma fonte que falha fica em pausa uns minutos.</p>
     <h2>Proxy (opcional, recomendado)</h2>
     <div class="form">
-      <label class="full">URL do proxy<input data-set="proxy" value="${esc(s.proxy)}" placeholder="https://carteira-proxy.<a-tua-conta>.workers.dev/?url={url}"></label>
+      <label class="full">URL do proxy<input data-set="proxy" value="${esc(s.proxy)}" placeholder="https://carteira-proxy.<a-tua-conta>.workers.dev"></label>
       <div class="full small muted">O browser bloqueia pedidos diretos ao Yahoo Finance e ao Stooq (CORS). Um proxy pequeno e grátis no Cloudflare resolve isso: instruções em <a href="https://github.com/CT2HUU/carteira/tree/main/worker" target="_blank" rel="noopener">worker/README.md</a>. Sem proxy, as ações/ETFs usam só as fontes com chave.</div>
       <div class="full"><button data-act="test-proxy" type="button">Testar proxy</button> <span data-proxy-result class="small"></span></div>
     </div>
@@ -573,7 +573,8 @@ $app.addEventListener('change', async (e) => {
   else if (el.dataset.key) { s.keys[el.dataset.key] = el.value.trim(); if (!s.keys[el.dataset.key]) delete s.keys[el.dataset.key]; delete store.cache.health[el.dataset.key]; store.saveSettings(); }
   else if (el.dataset.set) {
     const k = el.dataset.set;
-    s[k] = k === 'refreshMin' ? Math.max(1, Number(el.value) || 5) : el.value.trim();
+    s[k] = k === 'refreshMin' ? Math.max(1, Number(el.value) || 5) : k === 'proxy' ? normalizeProxy(el.value) : el.value.trim();
+    if (k === 'proxy') el.value = s[k];
     if (k === 'proxy') for (const p of Object.values(PROVIDERS)) if (p.cors !== 'yes') delete store.cache.health[p.id];
     store.saveSettings();
   }
@@ -744,18 +745,53 @@ async function testProvider(id, kind) {
   }
 }
 
+// Aceita só o endereço do worker e completa com "?url={url}".
+export function normalizeProxy(v) {
+  v = (v || '').trim();
+  if (!v) return '';
+  if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+  if (v.includes('{url}')) return v;
+  if (/[?&]url=$/.test(v)) return v + '{url}';
+  return v.replace(/\/+$/, '') + '/?url={url}';
+}
+
 async function testProxy() {
   const out = $app.querySelector('[data-proxy-result]');
   const proxy = store.settings.proxy;
-  if (!proxy) { out.textContent = 'Indica primeiro o URL.'; return; }
+  if (!proxy) { out.textContent = 'Indica primeiro o endereço do worker.'; return; }
   out.textContent = 'A testar…';
+  const say = (ok, msg) => { out.innerHTML = `<span class="${ok ? 'up' : 'down'}">${ok ? 'OK' : 'Falhou'}</span>: ${msg}`; };
+  // 1) o endereço responde como o nosso worker?
+  let base;
   try {
-    const res = await fetch(proxiedUrl(proxy, 'https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1d&interval=1d'));
-    const d = await res.json();
-    const pr = d?.chart?.result?.[0]?.meta?.regularMarketPrice;
-    out.innerHTML = pr ? `<span class="up">OK</span>: Yahoo AAPL ${fmtPrice(pr, 'USD')}` : `<span class="down">Resposta inesperada</span> (HTTP ${res.status})`;
+    base = new URL(proxy.replace('{url}', ''));
+    base.search = '';
+    const res = await fetch(base.toString(), { cache: 'no-store' });
+    const txt = await res.text();
+    let j = null;
+    try { j = JSON.parse(txt); } catch { /* não é JSON */ }
+    if (!j || j.proxy !== 'carteira') {
+      const isHello = /hello world/i.test(txt);
+      say(false, isHello
+        ? 'o worker ainda tem o código de exemplo "Hello World". Em Cloudflare, abre o worker → Edit code, cola o proxy.js e carrega em Deploy.'
+        : `o endereço ${esc(base.origin)} não respondeu como o proxy (HTTP ${res.status}). Confirma que copiaste o endereço do worker (termina em .workers.dev) e que colaste a versão mais recente do proxy.js. Resposta: <code>${esc(txt.slice(0, 120))}</code>`);
+      return;
+    }
   } catch (e) {
-    out.innerHTML = `<span class="down">Falhou</span>: ${esc(e.message)}`;
+    say(false, `não consegui contactar ${esc(base?.origin || proxy)} (${esc(e.message)}). Se configuraste ALLOWED_ORIGINS, confirma que é exatamente ${esc(location.origin)}.`);
+    return;
+  }
+  // 2) o worker consegue falar com o Yahoo?
+  try {
+    const res = await fetch(proxiedUrl(proxy, 'https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1d&interval=1d'), { cache: 'no-store' });
+    const txt = await res.text();
+    let d = null;
+    try { d = JSON.parse(txt); } catch { /* não é JSON */ }
+    const pr = d?.chart?.result?.[0]?.meta?.regularMarketPrice;
+    if (pr) say(true, `proxy a funcionar. Yahoo AAPL ${fmtPrice(pr, 'USD')}`);
+    else say(false, `o proxy está a funcionar, mas o Yahoo recusou o pedido (HTTP ${res.status}). As ações passam para as outras fontes. Resposta: <code>${esc(txt.slice(0, 160))}</code>`);
+  } catch (e) {
+    say(false, esc(e.message));
   }
 }
 
