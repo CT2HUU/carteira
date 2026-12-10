@@ -36,7 +36,7 @@ export default {
     const target = new URL(request.url).searchParams.get('url');
     // Sem ?url= responde com um "estou vivo" (também aberto diretamente no browser, sem origem).
     if (!target) {
-      return new Response(JSON.stringify({ ok: true, proxy: 'carteira', version: 3, origemAutorizada: okOrigin }), { headers: { ...cors, 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ ok: true, proxy: 'carteira', version: 3 }), { headers: { ...cors, 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' } });
     }
     if (!okOrigin) return new Response('Origem não autorizada', { status: 403, headers: cors });
 
