@@ -33,13 +33,13 @@ export default {
     };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     if (request.method !== 'GET') return new Response('Método não suportado', { status: 405, headers: cors });
+    const target = new URL(request.url).searchParams.get('url');
+    // Sem ?url= responde com um "estou vivo" (também aberto diretamente no browser, sem origem).
+    if (!target) {
+      return new Response(JSON.stringify({ ok: true, proxy: 'carteira', version: 3, origemAutorizada: okOrigin }), { headers: { ...cors, 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' } });
+    }
     if (!okOrigin) return new Response('Origem não autorizada', { status: 403, headers: cors });
 
-    const target = new URL(request.url).searchParams.get('url');
-    // Sem ?url= responde com um "estou vivo" que a app usa no botão "Testar proxy".
-    if (!target) {
-      return new Response(JSON.stringify({ ok: true, proxy: 'carteira', version: 2 }), { headers: { ...cors, 'Content-Type': 'application/json' } });
-    }
     let url;
     try { url = new URL(target); } catch { return new Response('URL inválido', { status: 400, headers: cors }); }
     if (url.protocol !== 'https:' || !ALLOWED_HOSTS.has(url.hostname)) {
