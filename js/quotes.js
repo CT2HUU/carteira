@@ -80,14 +80,32 @@ function ctxFor(p) {
   return { get: makeGet(), key: store.settings.keys[p.id] || '' };
 }
 
+// Fonte preferida de um ativo: a corretora onde ele está (ex.: cripto na Kraken -> cotações da Kraken).
+export function preferredSource(inst) {
+  if (inst.preferred && PROVIDERS[inst.preferred]) return inst.preferred;
+  if (inst.type !== 'CRYPTO') return null;
+  const where = `${inst.exchange || ''} ${inst.broker || ''}`.toLowerCase();
+  return ['kraken', 'binance', 'coinbase'].find((id) => where.includes(id)) || null;
+}
+
+// Ordem de fontes para um ativo: a preferida primeiro, depois a ordem geral.
+export function orderFor(kind, inst) {
+  const pref = preferredSource(inst);
+  const base = store.settings.order[kind];
+  return pref && base.includes(pref) ? [pref, ...base.filter((id) => id !== pref)] : base;
+}
+
 async function runChain(kind, insts, force) {
   const done = new Set();
   for (const sym of insts.map((i) => i.symbol)) trail.set(sym, []);
-  for (const id of store.settings.order[kind]) {
+  // 1.ª ronda: cada ativo na sua fonte preferida; 2.ª: a ordem geral para o que faltar.
+  const prefs = [...new Set(insts.map(preferredSource).filter(Boolean))];
+  const rounds = [...prefs.map((id) => [id, (i) => preferredSource(i) === id]), ...store.settings.order[kind].map((id) => [id, () => true])];
+  for (const [id, wants] of rounds) {
     const p = PROVIDERS[id];
     if (!p || !p.kinds.includes(kind) || unavailableReason(p)) continue;
     if (cooling(id) && !force) continue;
-    const batch = insts.filter((i) => !done.has(i.symbol) && p.supports(i));
+    const batch = insts.filter((i) => !done.has(i.symbol) && wants(i) && p.supports(i));
     if (!batch.length) continue;
     try {
       const res = await p.fetchQuotes(batch, ctxFor(p));

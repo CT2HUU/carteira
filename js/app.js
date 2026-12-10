@@ -1,6 +1,6 @@
 import { store } from './store.js';
 import { PROVIDERS } from './providers.js';
-import { refreshQuotes, refreshFx, ensureFxHistory, rate, trail, unavailableReason, makeGet, proxiedUrl } from './quotes.js';
+import { refreshQuotes, refreshFx, ensureFxHistory, rate, trail, unavailableReason, makeGet, proxiedUrl, preferredSource } from './quotes.js';
 import { computePortfolio, neededCurrencies, openInstruments } from './portfolio.js';
 import { parseFile, mergeImport, txKey } from './importers.js';
 import { MARKETS, marketFromSymbol, marketOf, baseTicker } from './markets.js';
@@ -343,6 +343,7 @@ function viewInstrument(sym) {
       <label>Classe<select name="type">${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}" ${inst.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       ${inst.type !== 'CRYPTO' ? `<label>Mercado<select name="market">${Object.entries(MARKETS).filter(([k]) => k !== 'CRYPTO').map(([k, v]) => `<option value="${k}" ${marketOf(inst) === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label>` : ''}
       <label>Moeda<input name="currency" value="${esc(inst.currency)}" maxlength="3"></label>
+      <label>Fonte preferida<select name="preferred"><option value="">${preferredSource({ ...inst, preferred: '' }) ? 'Automática (' + esc(PROVIDERS[preferredSource({ ...inst, preferred: '' })].name) + ')' : 'Automática (ordem geral)'}</option>${ovKeys.map((k) => `<option value="${k}" ${inst.preferred === k ? 'selected' : ''}>${esc(PROVIDERS[k].name)}</option>`).join('')}</select></label>
       <div class="full small muted">Símbolo noutras fontes (deixa vazio para automático):</div>
       ${ovKeys.map((k) => `<label>${esc(PROVIDERS[k].name)}<input name="ov_${k}" value="${esc(inst.overrides?.[k] || '')}" placeholder="auto"></label>`).join('')}
       <div class="full"><button class="primary">Guardar</button></div>
@@ -604,6 +605,7 @@ $app.addEventListener('submit', (e) => {
     inst.type = fd.type;
     if (fd.market) inst.market = fd.market;
     inst.currency = (fd.currency || 'EUR').toUpperCase();
+    if (fd.preferred) inst.preferred = fd.preferred; else delete inst.preferred;
     inst.overrides = {};
     for (const [k, v] of Object.entries(fd)) if (k.startsWith('ov_') && v.trim()) inst.overrides[k.slice(3)] = v.trim();
     delete store.cache.quotes[inst.symbol];

@@ -3,7 +3,7 @@
 
 import { PROVIDERS } from './providers.js';
 import { store } from './store.js';
-import { makeGet, unavailableReason, rate } from './quotes.js';
+import { makeGet, orderFor, unavailableReason, rate } from './quotes.js';
 
 const TTL = 10 * 60000;
 const STEP = 15 * 60000;
@@ -18,7 +18,7 @@ export async function refreshIntraday(instruments, { force = false } = {}) {
     if (!force && cur && Date.now() - cur.fetchedAt < TTL) return;
     const kind = inst.type === 'CRYPTO' ? 'crypto' : 'stock';
     const errors = [];
-    for (const id of store.settings.order[kind]) {
+    for (const id of orderFor(kind, inst)) {
       const p = PROVIDERS[id];
       if (!p?.fetchIntraday || unavailableReason(p) || !p.supports(inst)) continue;
       try {

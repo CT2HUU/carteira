@@ -5,7 +5,7 @@
 
 import { PROVIDERS } from './providers.js';
 import { store } from './store.js';
-import { makeGet, unavailableReason } from './quotes.js';
+import { makeGet, orderFor, unavailableReason } from './quotes.js';
 
 const PREFIX = 'carteira.hist.';
 const TTL = 12 * 3600 * 1000;
@@ -53,7 +53,7 @@ export async function refreshHistory(instruments, firstDates = {}, { force = fal
     const kind = inst.type === 'CRYPTO' ? 'crypto' : 'stock';
     let best = null;
     const errors = [];
-    for (const id of store.settings.order[kind]) {
+    for (const id of orderFor(kind, inst)) {
       const p = PROVIDERS[id];
       if (!p?.fetchHistory || unavailableReason(p) || !p.supports(inst)) continue;
       try {
