@@ -11,6 +11,7 @@ import { chartHtml, mountCharts } from './chart.js';
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
+export const APP_VERSION = '2026-12-10 (9)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -457,11 +458,15 @@ function settingsTabs(cur) {
 function viewGeneral() {
   const s = store.settings;
   return `${settingsTabs('geral')}
-    <h2>Aparência</h2>
+    <h2>Aspeto</h2>
+    <div class="panel" style="margin-top:0">
+      <div class="seg" role="radiogroup" aria-label="Aspeto">
+        ${[['system', 'Sistema'], ['light', 'Claro'], ['dark', 'Escuro']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${(s.theme || 'system') === v}" class="${(s.theme || 'system') === v ? 'on' : ''}" data-act="theme" data-v="${v}">${l}</button>`).join('')}
+      </div>
+      <p class="small muted" style="margin:8px 0 0">"Sistema" segue a definição do telemóvel ou do computador (modo claro/escuro).</p>
+    </div>
+    <h2>Privacidade</h2>
     <div class="form">
-      <label>Tema<select data-set="theme">
-        ${[['system', 'Igual ao sistema'], ['dark', 'Escuro'], ['light', 'Claro']].map(([v, l]) => `<option value="${v}" ${(s.theme || 'system') === v ? 'selected' : ''}>${l}</option>`).join('')}
-      </select></label>
       <label>Valores<select data-set="hideValues">
         <option value="" ${!s.hideValues ? 'selected' : ''}>Mostrar valores</option>
         <option value="1" ${s.hideValues ? 'selected' : ''}>Modo privado (só percentagens)</option>
@@ -472,7 +477,8 @@ function viewGeneral() {
       <label>Atualizar a cada (minutos)<input type="number" min="1" max="120" data-set="refreshMin" value="${s.refreshMin}"></label>
       <label>Custo em EUR<select data-set="costFx"><option value="historical" ${s.costFx === 'historical' ? 'selected' : ''}>câmbio da data de compra</option><option value="current" ${s.costFx === 'current' ? 'selected' : ''}>câmbio atual</option></select></label>
     </div>
-    <p class="small muted">Os dados ficam só neste dispositivo. Para passar para outro, usa <a href="#/definicoes/importar">Importar e exportar</a>.</p>`;
+    <p class="small muted">Os dados ficam só neste dispositivo. Para passar para outro, usa <a href="#/definicoes/importar">Importar e exportar</a>.</p>
+    <p class="small muted">Versão da app: ${APP_VERSION}</p>`;
 }
 
 function viewImport() {
@@ -592,6 +598,7 @@ $app.addEventListener('click', async (e) => {
   const act = el.dataset.act;
   const s = store.settings;
   if (act === 'refresh') refreshAll(true);
+  else if (act === 'theme') { s.theme = el.dataset.v; store.saveSettings(); }
   else if (act === 'chart-period') { ui.chartPeriod = el.dataset.p; render(); }
   else if (act === 'asset-period') { ui.assetPeriod = el.dataset.p; render(); }
   else if (act === 'watch' || act === 'unwatch') {
@@ -904,5 +911,8 @@ render();
 refreshAll();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').then((reg) => reg.update()).catch(() => {});
+  // quando uma versão nova do service worker assume o controlo, recarrega uma vez
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded && navigator.serviceWorker.controller) { reloaded = true; location.reload(); } });
 }
