@@ -16,6 +16,10 @@ eToro Delta sem anúncios nem limite de instrumentos.
 - **Análise**: distribuição por classe, moeda, mercado e posição; maiores subidas/descidas; melhores e
   piores posições; comissões por ano e corretora.
 - **Observar**: lista de ativos para seguir sem limite. Filtro da carteira por corretora.
+- **Ler captura de ecrã** de uma compra/venda (Saxo, eToro, Kraken e outras): o texto é lido no
+  próprio browser com [Tesseract.js](https://github.com/naptha/tesseract.js) (incluído em `vendor/`,
+  Apache-2.0) e a transação é preenchida para confirmares. A imagem não sai do dispositivo.
+- **Definições**: tema escuro, claro ou do sistema; importar/exportar; fontes de dados.
 - Instala-se como app no telemóvel (*Adicionar ao ecrã principal*) e abre offline com as
   últimas cotações.
 

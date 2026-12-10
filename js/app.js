@@ -8,6 +8,7 @@ import { fmtMoney, fmtNum, fmtPrice, fmtPct, fmtDate, fmtAge, esc, uid, normaliz
 import { refreshHistory, getHistory, clearHistory } from './history.js';
 import { PERIODS, buildSeries, periodReturn, periodSlice, assetPeriodChange, assetSlice } from './series.js';
 import { chartHtml, mountCharts } from './chart.js';
+import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
 const $app = document.getElementById('app');
@@ -164,7 +165,7 @@ function perfGrid(S, totals, I24) {
 function viewPortfolio() {
   if (!store.data.transactions.length) {
     return `<h1>Carteira</h1>
-      <div class="note">Ainda não há transações. <a href="#/importar">Importa a exportação do Delta</a> (CSV ou XLSX) ou uma cópia de segurança, ou <a href="#/nova">adiciona uma transação</a>.</div>`;
+      <div class="note">Ainda não há transações. <a href="#/definicoes/importar">Importa a exportação do Delta</a> (CSV ou XLSX) ou uma cópia de segurança, ou <a href="#/nova">adiciona uma transação</a>.</div>`;
   }
   const data = viewData();
   const { holdings, totals } = computePortfolio(data, { quotes: store.cache.quotes, rate, costFx: store.settings.costFx });
@@ -214,7 +215,7 @@ function viewPortfolio() {
       <div class="card"><div class="label">Ganho/perda</div><div class="value ${pnlClass(totals.plEUR)}">${hidden() ? fmtPct(totals.plPct) : money(totals.plEUR)}</div><div class="sub ${pnlClass(totals.plEUR)}">${hidden() ? '' : fmtPct(totals.plPct)}</div></div>
       <div class="card"><div class="label">Hoje</div><div class="value ${pnlClass(totals.dayEUR)}">${hidden() ? fmtPct(totals.dayPct) : money(totals.dayEUR)}</div><div class="sub ${pnlClass(totals.dayEUR)}">${hidden() ? '' : fmtPct(totals.dayPct)}</div></div>
     </div>
-    ${totals.missingQuotes ? `<div class="note warn">${totals.missingQuotes} posição(ões) sem cotação, por isso não entram nos totais. Vê <a href="#/fontes">Fontes</a> (precisas do proxy ou de uma chave para ações/ETFs).</div>` : ''}
+    ${totals.missingQuotes ? `<div class="note warn">${totals.missingQuotes} posição(ões) sem cotação, por isso não entram nos totais. Vê <a href="#/definicoes/fontes">Definições → Fontes de dados</a> (precisas do proxy ou de uma chave para ações/ETFs).</div>` : ''}
     <div class="panel">
       <div class="bar" style="margin:0 0 8px"><strong>${hidden() ? 'Ganho no período' : 'Valor da carteira'}</strong><span class="grow"></span>${periodChips('chart-period', ui.chartPeriod)}</div>
       ${S ? portfolioChart(S, data, totals) : ''}
@@ -390,18 +391,44 @@ function viewTransactions() {
   const txs = store.data.transactions.filter((t) => !f || t.symbol.includes(f) || (t.broker || '').toUpperCase().includes(f))
     .sort((a, b) => b.date.localeCompare(a.date));
   return `<h1>Transações <span class="muted small">${store.data.transactions.length}</span></h1>
-    <div class="bar"><input data-act="filter" placeholder="Filtrar por símbolo ou corretora" value="${esc(ui.filter)}" style="max-width:320px"><span class="grow"></span><a class="btn" href="#/nova">+ Transação</a></div>
+    <div class="bar"><input data-act="filter" placeholder="Filtrar por símbolo ou corretora" value="${esc(ui.filter)}" style="max-width:320px"><span class="grow"></span><a class="btn" href="#/definicoes/importar">📷 Ler captura de ecrã</a><a class="btn" href="#/nova">+ Transação</a></div>
     ${txTable(txs)}`;
 }
 
+// Transação/ativo pré-preenchidos a partir do que foi lido numa captura de ecrã.
+function draftToTx(d) {
+  let symbol = (d.symbol || '').toUpperCase();
+  const market = d.market || (symbol ? marketFromSymbol(symbol) : 'US');
+  if (symbol && market !== 'CRYPTO' && !/\.[A-Z]{1,2}$/.test(symbol) && MARKETS[market]?.suffix) symbol += MARKETS[market].suffix;
+  const qty = d.qty ?? null, price = d.price ?? null;
+  const tx = {
+    type: d.type || 'BUY', date: d.date || new Date().toISOString(), symbol, qty,
+    total: qty != null && price != null ? qty * price : null, price, ccy: d.ccy || MARKETS[market]?.ccy || 'EUR',
+    fee: d.fee || 0, feeCcy: d.feeCcy && d.feeCcy !== d.ccy ? d.feeCcy : '', broker: d.broker || '', notes: '',
+  };
+  const known = store.data.instruments[symbol];
+  const inst = known || { symbol, type: d.itype || 'STOCK', market, name: d.name || '' };
+  return { tx, inst };
+}
+
 function viewTxForm(id) {
-  const tx = id ? store.data.transactions.find((t) => t.id === id) : null;
-  const inst = tx ? store.data.instruments[tx.symbol] : null;
+  const tx0 = id ? store.data.transactions.find((t) => t.id === id) : null;
+  const draft = !id && ui.draft ? draftToTx(ui.draft) : null;
+  const tx = tx0 || draft?.tx || null;
+  const inst = tx0 ? store.data.instruments[tx0.symbol] : draft?.inst || null;
+  const unitPrice = tx ? (tx.price ?? (tx.qty ? tx.total / tx.qty : null)) : null;
   const now = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   const local = tx ? new Date(new Date(tx.date).getTime() - new Date(tx.date).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : now;
   const syms = Object.keys(store.data.instruments).sort();
   return `<p><a href="#/transacoes">← Transações</a></p>
-    <h1>${tx ? 'Editar transação' : 'Nova transação'}</h1>
+    <h1>${tx0 ? 'Editar transação' : draft ? 'Confirmar transação lida da imagem' : 'Nova transação'}</h1>
+    ${draft ? `<div class="note${ui.draft.missing?.length ? ' warn' : ''}">
+      <div style="display:flex;gap:12px;align-items:flex-start">
+        <img src="${ui.draft.image}" alt="Captura de ecrã" style="max-height:160px;max-width:90px;border-radius:6px;border:1px solid var(--line)">
+        <div class="small">${ui.draft.missing?.length ? `Não consegui ler: <strong>${ui.draft.missing.map((k) => ({ symbol: 'símbolo', qty: 'quantidade', price: 'preço', date: 'data' }[k])).join(', ')}</strong>. Completa à mão.` : 'Confirma os campos antes de guardar.'}
+          ${ui.draft.broker ? `<br>Corretora reconhecida: <strong>${esc(ui.draft.broker)}</strong>.` : ''}
+          <details><summary>Texto lido</summary><pre style="white-space:pre-wrap;font-size:11px">${esc(ui.draft.text)}</pre></details>
+          <button type="button" data-act="cancel-draft">Descartar</button></div></div></div>` : ''}
     <form class="form" data-form="tx" data-id="${esc(id || '')}">
       <label>Tipo<select name="type"><option value="BUY" ${tx?.type !== 'SELL' ? 'selected' : ''}>Compra</option><option value="SELL" ${tx?.type === 'SELL' ? 'selected' : ''}>Venda</option></select></label>
       <label>Data e hora<input type="datetime-local" name="date" value="${local}" required></label>
@@ -411,7 +438,7 @@ function viewTxForm(id) {
       <label>Mercado<select name="market">${Object.entries(MARKETS).map(([k, v]) => `<option value="${k}" ${(inst ? marketOf(inst) : 'US') === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label>
       <label class="full">Nome<input name="name" value="${esc(inst?.name || '')}" placeholder="ex.: iShares NASDAQ 100 UCITS ETF (opcional)"></label>
       <label>Quantidade<input name="qty" type="number" step="any" min="0" value="${tx?.qty ?? ''}" required></label>
-      <label>Preço unitário<input name="price" type="number" step="any" min="0" value="${tx ? +(tx.total / tx.qty).toFixed(8) : ''}" required></label>
+      <label>Preço unitário<input name="price" type="number" step="any" min="0" value="${unitPrice != null && isFinite(unitPrice) ? +unitPrice.toFixed(8) : ''}" required></label>
       <label>Moeda<input name="ccy" value="${esc(tx?.ccy || 'EUR')}" maxlength="3" required></label>
       <label>Comissão<input name="fee" type="number" step="any" min="0" value="${tx?.fee || ''}"></label>
       <label>Moeda da comissão<input name="feeCcy" value="${esc(tx?.feeCcy || '')}" maxlength="3" placeholder="igual"></label>
@@ -422,13 +449,41 @@ function viewTxForm(id) {
     </form>`;
 }
 
+const SETTINGS_TABS = [['geral', 'Geral'], ['importar', 'Importar e exportar'], ['fontes', 'Fontes de dados']];
+function settingsTabs(cur) {
+  return `<h1>Definições</h1><div class="chips" style="margin-bottom:14px">${SETTINGS_TABS.map(([k, l]) => `<a class="btn ${cur === k ? 'on' : ''}" href="#/definicoes/${k}">${l}</a>`).join('')}</div>`;
+}
+
+function viewGeneral() {
+  const s = store.settings;
+  return `${settingsTabs('geral')}
+    <h2>Aparência</h2>
+    <div class="form">
+      <label>Tema<select data-set="theme">
+        ${[['system', 'Igual ao sistema'], ['dark', 'Escuro'], ['light', 'Claro']].map(([v, l]) => `<option value="${v}" ${(s.theme || 'system') === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      <label>Valores<select data-set="hideValues">
+        <option value="" ${!s.hideValues ? 'selected' : ''}>Mostrar valores</option>
+        <option value="1" ${s.hideValues ? 'selected' : ''}>Modo privado (só percentagens)</option>
+      </select></label>
+    </div>
+    <h2>Cotações e cálculos</h2>
+    <div class="form">
+      <label>Atualizar a cada (minutos)<input type="number" min="1" max="120" data-set="refreshMin" value="${s.refreshMin}"></label>
+      <label>Custo em EUR<select data-set="costFx"><option value="historical" ${s.costFx === 'historical' ? 'selected' : ''}>câmbio da data de compra</option><option value="current" ${s.costFx === 'current' ? 'selected' : ''}>câmbio atual</option></select></label>
+    </div>
+    <p class="small muted">Os dados ficam só neste dispositivo. Para passar para outro, usa <a href="#/definicoes/importar">Importar e exportar</a>.</p>`;
+}
+
 function viewImport() {
   const p = ui.pendingImport;
-  return `<h1>Importar e exportar</h1>
+  return `${settingsTabs('importar')}
     <div class="drop" data-drop>
-      <p><strong>Arrasta para aqui</strong> a exportação do Delta (CSV ou XLSX) ou uma cópia de segurança (JSON).</p>
-      <p><label class="btn" style="display:inline-block">Escolher ficheiro<input type="file" data-act="file" accept=".csv,.xlsx,.json,.txt" hidden></label></p>
+      <p><strong>Arrasta para aqui</strong> uma captura de ecrã de uma compra ou venda, a exportação do Delta (CSV ou XLSX) ou uma cópia de segurança (JSON).</p>
+      <p><label class="btn" style="display:inline-block">Escolher ficheiro<input type="file" data-act="file" accept=".csv,.xlsx,.json,.txt,image/*" hidden></label></p>
+      <p class="small muted">Capturas de ecrã: a app lê o texto da imagem neste dispositivo (a imagem não é enviada para lado nenhum) e preenche a transação para confirmares. Funciona com Saxo, eToro, Kraken e a maioria das confirmações de ordens. Também podes colar uma imagem (Ctrl+V).</p>
       <p class="small muted">Transações repetidas são ignoradas, por isso podes importar a mesma exportação várias vezes.</p>
+      ${ui.ocr ? `<p class="small"><strong>${esc(ui.ocr)}</strong></p>` : ''}
     </div>
     ${p ? `<div class="note">
       <strong>${esc(p.fileName)}</strong>: ${p.imp.transactions.length} transações, ${Object.keys(p.imp.instruments).length} ativos${p.imp.skipped.length ? `, ${p.imp.skipped.length} linhas ignoradas (${esc(p.imp.skipped.slice(0, 3).join('; '))}…)` : ''}.
@@ -456,7 +511,7 @@ function providerStatus(p) {
 function viewSources() {
   const s = store.settings;
   const kinds = ['stock', 'crypto', 'fx'];
-  return `<h1>Fontes de dados</h1>
+  return `${settingsTabs('fontes')}
     <p class="muted">Para cada tipo de ativo, a app tenta as fontes por esta ordem. Se uma falhar (ou não tiver o ativo), passa à seguinte; uma fonte que falha fica em pausa uns minutos.</p>
     <h2>Proxy (opcional, recomendado)</h2>
     <div class="form">
@@ -476,11 +531,6 @@ function viewSources() {
           <div class="key small" data-test-result="${id}-${kind}"></div>
         </div>`;
       }).join('')}`).join('')}
-    <h2>Opções</h2>
-    <div class="form">
-      <label>Atualizar a cada (minutos)<input type="number" min="1" max="120" data-set="refreshMin" value="${s.refreshMin}"></label>
-      <label>Custo em EUR<select data-set="costFx"><option value="historical" ${s.costFx === 'historical' ? 'selected' : ''}>câmbio da data de compra</option><option value="current" ${s.costFx === 'current' ? 'selected' : ''}>câmbio atual</option></select></label>
-    </div>
     <p class="small muted">As chaves ficam guardadas só neste browser e são enviadas apenas à respetiva fonte.</p>`;
 }
 
@@ -496,23 +546,34 @@ function render() {
   const { page, arg } = route();
   const views = {
     carteira: viewPortfolio, transacoes: viewTransactions, importar: viewImport, fontes: viewSources,
+    definicoes: () => (arg === 'importar' ? viewImport() : arg === 'fontes' ? viewSources() : viewGeneral()),
     analise: viewAnalysis, observar: viewWatchlist,
     ativo: () => viewInstrument(arg), nova: () => viewTxForm(arg),
   };
   // Não re-renderizar formulários enquanto o utilizador escreve.
   const active = document.activeElement;
-  if (active && $app.contains(active) && active.matches('input:not([type=checkbox]),textarea') && ['fontes', 'nova', 'ativo', 'observar'].includes(page) && $app.dataset.page === page + arg) {
+  if (active && $app.contains(active) && active.matches('input:not([type=checkbox]),textarea') && ['fontes', 'nova', 'ativo', 'observar', 'definicoes'].includes(page) && $app.dataset.page === page + arg) {
     return;
   }
   $app.dataset.page = page + arg;
   $app.innerHTML = (views[page] || viewPortfolio)();
-  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'ativo' ? 'carteira' : page === 'nova' ? 'transacoes' : page)));
+  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'ativo' ? 'carteira' : page === 'nova' ? 'transacoes' : ['importar', 'fontes'].includes(page) ? 'definicoes' : page)));
+  applyTheme();
   if (page === 'nova') updateTotalHint();
   mountCharts($app);
   const pb = document.getElementById('privacy');
   pb.setAttribute('aria-pressed', String(hidden()));
   pb.textContent = hidden() ? '🙈' : '👁';
 }
+
+function applyTheme() {
+  const t = store.settings.theme;
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--panel').trim();
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', bg || '#0d1117');
+}
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { applyTheme(); mountCharts($app); });
 
 document.getElementById('privacy').addEventListener('click', () => {
   store.settings.hideValues = !store.settings.hideValues;
@@ -565,6 +626,7 @@ $app.addEventListener('click', async (e) => {
     location.hash = '#/';
     refreshAll(true);
   } else if (act === 'cancel-import') { ui.pendingImport = null; render(); }
+  else if (act === 'cancel-draft') { ui.draft = null; location.hash = '#/definicoes/importar'; }
   else if (act === 'export') {
     const withKeys = $app.querySelector('[data-act=export-keys]')?.checked;
     const blob = new Blob([JSON.stringify(store.backup(withKeys), null, 1)], { type: 'application/json' });
@@ -593,7 +655,7 @@ $app.addEventListener('change', async (e) => {
   else if (el.dataset.key) { s.keys[el.dataset.key] = el.value.trim(); if (!s.keys[el.dataset.key]) delete s.keys[el.dataset.key]; delete store.cache.health[el.dataset.key]; store.saveSettings(); }
   else if (el.dataset.set) {
     const k = el.dataset.set;
-    s[k] = k === 'refreshMin' ? Math.max(1, Number(el.value) || 5) : k === 'proxy' ? normalizeProxy(el.value) : el.value.trim();
+    s[k] = k === 'refreshMin' ? Math.max(1, Number(el.value) || 5) : k === 'proxy' ? normalizeProxy(el.value) : k === 'hideValues' ? !!el.value : el.value.trim();
     if (k === 'proxy') el.value = s[k];
     if (k === 'proxy') for (const p of Object.values(PROVIDERS)) if (p.cors !== 'yes') delete store.cache.health[p.id];
     store.saveSettings();
@@ -693,6 +755,8 @@ function saveTx(f, fd) {
     if (old && old.qty === qty && Math.abs(old.total / old.qty - price) < 1e-6) tx.total = old.total;
     Object.assign(old, tx, { id });
   } else {
+    const dup = store.data.transactions.find((t) => t.symbol === tx.symbol && t.type === tx.type && Math.abs(t.qty - tx.qty) < 1e-9 && t.date.slice(0, 10) === tx.date.slice(0, 10));
+    if (dup && !confirm(`Já existe uma ${tx.type === 'BUY' ? 'compra' : 'venda'} de ${tx.qty} ${tx.symbol} nesse dia. Guardar mesmo assim?`)) return;
     tx.id = txKey(tx) + uid().slice(-4);
     store.data.transactions.push(tx);
   }
@@ -706,13 +770,34 @@ function saveTx(f, fd) {
     inst.type = itype;
     if (itype !== 'CRYPTO') inst.market = market;
   }
+  ui.draft = null;
   store.saveData();
   toast('Transação guardada.');
   location.hash = '#/transacoes';
   refreshAll();
 }
 
+async function handleImage(file) {
+  try {
+    ui.ocr = 'A ler a imagem…'; render();
+    const text = await ocrImage(file, (m) => {
+      const msg = m.status === 'recognizing text' ? `A ler a imagem… ${Math.round(m.progress * 100)}%` : /load|initializ/.test(m.status) ? 'A preparar o leitor de texto (só demora da primeira vez)…' : ui.ocr;
+      if (msg !== ui.ocr) { ui.ocr = msg; render(); }
+    });
+    const r = parseReceipt(text);
+    ui.ocr = '';
+    ui.draft = { ...r, text, image: URL.createObjectURL(file) };
+    location.hash = '#/nova';
+    render();
+  } catch (e) {
+    ui.ocr = '';
+    render();
+    toast('Não consegui ler a imagem: ' + e.message, 6000);
+  }
+}
+
 async function handleFile(file) {
+  if (file.type?.startsWith('image/')) return handleImage(file);
   try {
     const imp = await parseFile(file.name, await file.arrayBuffer());
     ui.pendingImport = { fileName: file.name, kind: imp.kind, imp };
@@ -722,6 +807,10 @@ async function handleFile(file) {
   }
 }
 
+document.addEventListener('paste', (e) => {
+  const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/'));
+  if (f && ['definicoes', 'importar', 'nova', 'transacoes'].includes(route().page)) { e.preventDefault(); handleImage(f); }
+});
 $app.addEventListener('dragover', (e) => { const d = e.target.closest('[data-drop]'); if (d) { e.preventDefault(); d.classList.add('over'); } });
 $app.addEventListener('dragleave', (e) => e.target.closest('[data-drop]')?.classList.remove('over'));
 $app.addEventListener('drop', (e) => {

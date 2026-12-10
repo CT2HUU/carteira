@@ -10,6 +10,10 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="css/app.css">
+  <script>
+    // aplica o tema antes de desenhar a página (evita piscar)
+    try { const t = JSON.parse(localStorage.getItem('carteira.settings.v1') || '{}').theme; if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
@@ -20,8 +24,7 @@
       <a href="#/analise" data-nav="analise">Análise</a>
       <a href="#/observar" data-nav="observar">Observar</a>
       <a href="#/transacoes" data-nav="transacoes">Transações</a>
-      <a href="#/importar" data-nav="importar">Importar</a>
-      <a href="#/fontes" data-nav="fontes">Fontes</a>
+      <a href="#/definicoes" data-nav="definicoes">Definições</a>
     </nav>
     <button class="privacy-btn icon" id="privacy" title="Ocultar/mostrar valores" aria-pressed="false">👁</button>
   </header>

@@ -3,9 +3,11 @@
   --accent: #3b82f6; --series-1: #338ced; --up: #22c55e; --down: #ef4444; --warn: #f59e0b; --radius: 10px;
   color-scheme: dark;
 }
+/* Tema: data-theme="light"|"dark" força; sem atributo segue o sistema. */
 @media (prefers-color-scheme: light) {
-  :root { --bg: #f6f8fa; --panel: #fff; --panel2: #f0f3f6; --line: #d8dee4; --text: #1f2328; --muted: #656d76; --up: #15803d; --down: #b91c1c; --series-1: #257de0; color-scheme: light; }
+  :root:not([data-theme="dark"]) { --bg: #f6f8fa; --panel: #fff; --panel2: #f0f3f6; --line: #d8dee4; --text: #1f2328; --muted: #656d76; --up: #15803d; --down: #b91c1c; --series-1: #257de0; color-scheme: light; }
 }
+:root[data-theme="light"] { --bg: #f6f8fa; --panel: #fff; --panel2: #f0f3f6; --line: #d8dee4; --text: #1f2328; --muted: #656d76; --up: #15803d; --down: #b91c1c; --series-1: #257de0; color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 a { color: var(--accent); text-decoration: none; }
@@ -135,3 +137,5 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
 .chart .zero { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; }
 .chart .tip .up { color: var(--up); } .chart .tip .down { color: var(--down); }
 .key.signed { border-image: linear-gradient(90deg, var(--up) 50%, var(--down) 50%) 1; }
+.chips .btn { border-radius: 999px; padding: 5px 12px; font-size: 14px; }
+.chips .btn.on { border-color: var(--accent); }
