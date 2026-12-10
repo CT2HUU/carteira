@@ -8,7 +8,7 @@ import { fmtMoney, fmtNum, fmtPrice, fmtPct, fmtDate, fmtAge, esc, uid, normaliz
 import { refreshHistory, getHistory, clearHistory } from './history.js';
 import { PERIODS, buildSeries, periodReturn, periodSlice, assetPeriodChange, assetSlice } from './series.js';
 import { chartHtml, mountCharts } from './chart.js';
-import { refreshIntraday, intradayPortfolio, assetIntraday } from './intraday.js';
+import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
 const $app = document.getElementById('app');
 const ui = {
@@ -64,7 +64,10 @@ async function refreshAll(force = false) {
     }
     ui.lastRefresh = Date.now();
     ui.busy = false; render();
-    await refreshIntraday(openInstruments(store.data), { force });
+    // intradiário do último mês: posições abertas e ativos com movimentos no mês
+    const monthAgo = new Date(Date.now() - 35 * 86400000).toISOString();
+    const recent = store.data.transactions.filter((t) => t.date >= monthAgo).map((t) => store.data.instruments[t.symbol]);
+    await refreshIntraday([...new Set([...openInstruments(store.data), ...recent, ...watchInstruments()])].filter(Boolean), { force });
     render();
     // histórico (mais lento): todos os ativos com transações + lista de observação
     ui.histBusy = true; render();
@@ -99,17 +102,31 @@ function periodChips(act, current, keys = PERIODS.filter((p) => p.key !== '1d').
 const fmtTime = (t) => new Date(t).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
 const fmtDateTime = (t) => new Date(t).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-function portfolioChart(S, holdings, totals) {
+const fmtWeekday = (t) => new Date(t).toLocaleDateString('pt-PT', { weekday: 'short', day: '2-digit' });
+const fmtDayMonth = (t) => new Date(t).toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' });
+const intraAxis = (key) => ({ fmtX: key === '24h' ? fmtTime : key === 'wtd' ? fmtWeekday : fmtDayMonth, fmtTip: fmtDateTime });
+
+// Série do gráfico da carteira: intradiária (24h, semana, mês) quando há dados, senão diária.
+function portfolioSeries(S, data, totals, key) {
+  if (INTRA[key]) {
+    const I = intradayPortfolio(data, key, { quotes: store.cache.quotes, liveValueEUR: totals.missingQuotes ? null : totals.valueEUR, costFx: store.settings.costFx });
+    if (I.loaded) return { ...I, intra: true };
+    if (key === '24h') return null;
+  }
+  return S ? { ...S, intra: false } : null;
+}
+
+function portfolioChart(S, data, totals) {
   const pct = hidden();
+  const key = ui.chartPeriod;
+  const P = portfolioSeries(S, data, totals, key);
+  if (!P) return `<p class="small muted">${ui.busy || ui.histBusy ? 'A carregar cotações intradiárias…' : 'Sem cotações intradiárias (as ações precisam do proxy ou da chave Twelve Data).'}</p>`;
   let sl, x = {};
-  if (ui.chartPeriod === '24h') {
-    const I = intradayPortfolio(holdings, totals);
-    if (!I.loaded) return `<p class="small muted">${ui.busy || ui.histBusy ? 'A carregar cotações das últimas 24 h…' : 'Sem cotações intradiárias (as ações precisam do proxy ou da chave Twelve Data).'}</p>`;
-    const V0 = I.value[0];
-    sl = { days: I.days, invested: I.invested, value: pct ? I.value.map((v) => (V0 > 0 ? v / V0 - 1 : 0)) : I.value };
-    x = { fmtX: fmtTime, fmtTip: fmtDateTime };
+  if (P.intra) {
+    sl = { days: P.days, invested: P.invested, value: pct ? toGainPct(P) : P.value };
+    x = intraAxis(key);
   } else {
-    sl = periodSlice(S, ui.chartPeriod, pct);
+    sl = periodSlice(P, key, pct);
   }
   const fmtGain = (g) => fmtPct(g);
   const spec = pct
@@ -132,7 +149,8 @@ function perfGrid(S, totals, I24) {
     if (p.key === '1d') { gain = totals.dayEUR; pct = totals.dayPct; }
     else if (p.key === '24h') {
       if (!I24) return '';
-      const v = I24.value; gain = v[v.length - 1] - v[0]; pct = v[0] > 0 ? v[v.length - 1] / v[0] - 1 : null;
+      const g = toGainPct(I24); let fl = 0; for (let k = 1; k < I24.flow.length; k++) fl += I24.flow[k];
+      gain = I24.value[I24.value.length - 1] - I24.value[0] - fl; pct = g[g.length - 1];
     }
     else if (S) { const r = periodReturn(S, p.key); gain = r.gain; pct = r.pct; if (r.partial) note = ' title="A carteira é mais recente do que este período: conta desde o início."'; }
     return `<div${note}><div class="label">${p.label}${note ? ' *' : ''}</div>
@@ -199,8 +217,8 @@ function viewPortfolio() {
     ${totals.missingQuotes ? `<div class="note warn">${totals.missingQuotes} posição(ões) sem cotação, por isso não entram nos totais. Vê <a href="#/fontes">Fontes</a> (precisas do proxy ou de uma chave para ações/ETFs).</div>` : ''}
     <div class="panel">
       <div class="bar" style="margin:0 0 8px"><strong>${hidden() ? 'Ganho no período' : 'Valor da carteira'}</strong><span class="grow"></span>${periodChips('chart-period', ui.chartPeriod)}</div>
-      ${S ? portfolioChart(S, holdings, totals) : ''}
-      ${perfGrid(S, totals, (() => { const I = intradayPortfolio(holdings, totals); return I.loaded ? I : null; })())}
+      ${S ? portfolioChart(S, data, totals) : ''}
+      ${perfGrid(S, totals, portfolioSeries(null, data, totals, '24h'))}
       ${missingHist.length ? `<p class="small muted">${ui.histBusy ? 'A carregar histórico…' : `Sem histórico para ${esc(missingHist.join(', '))}: o gráfico usa o preço de compra para esses ativos.`}</p>` : (ui.histBusy ? '<p class="small muted">A atualizar histórico…</p>' : '')}
     </div>
     <div class="bar">
@@ -316,8 +334,9 @@ function viewInstrument(sym) {
   const txs = store.data.transactions.filter((x) => x.symbol === sym).sort((a, b) => b.date.localeCompare(a.date));
   const hist = getHistory(sym);
   const ovKeys = inst.type === 'CRYPTO' ? ['coingecko', 'cryptocompare', 'kraken', 'binance', 'coinbase', 'yahoo'] : ['yahoo', 'twelvedata', 'eodhd', 'alphavantage', 'finnhub', 'stooq'];
-  const is24 = ui.assetPeriod === '24h';
-  const sl = is24 ? assetIntraday(sym, q) : assetSlice(sym, ui.assetPeriod, q);
+  const isIntra = !!INTRA[ui.assetPeriod];
+  const si = isIntra ? assetIntraday(sym, q, ui.assetPeriod) : null;
+  const sl = si || (ui.assetPeriod === '24h' ? null : assetSlice(sym, ui.assetPeriod, q));
   const inWatch = (store.data.watchlist || []).includes(sym);
   return `<p><a href="#/">← Carteira</a></p>
     <h1>${esc(sym)} <span class="muted small">${esc(inst.name)}</span></h1>
@@ -330,7 +349,7 @@ function viewInstrument(sym) {
     </div>
     <div class="panel">
       <div class="bar" style="margin:0 0 8px"><strong>Preço</strong><span class="grow"></span>${periodChips('asset-period', ui.assetPeriod)}</div>
-      ${sl ? chartHtml({ days: sl.days, signed: true, baseline: sl.value[0], series: [{ name: 'Preço', values: sl.value, role: 'main' }], fmt: (v) => fmtPrice(v, sl.ccy), gainPct: (i) => sl.value[i] / sl.value[0] - 1, fmtGain: fmtPct, gainLabel: 'no período', title: 'Preço de ' + sym, ...(is24 ? { fmtX: fmtTime, fmtTip: fmtDateTime } : {}) }) : `<p class="small muted">${ui.histBusy ? 'A carregar histórico…' : 'Sem histórico disponível' + (hist?.errors?.length ? ': ' + esc(hist.errors.join(' · ')) : '.')}</p>`}
+      ${sl ? chartHtml({ days: sl.days, signed: true, baseline: sl.value[0], series: [{ name: 'Preço', values: sl.value, role: 'main' }], fmt: (v) => fmtPrice(v, sl.ccy), gainPct: (i) => sl.value[i] / sl.value[0] - 1, fmtGain: fmtPct, gainLabel: 'no período', title: 'Preço de ' + sym, ...(si ? intraAxis(ui.assetPeriod) : {}) }) : `<p class="small muted">${ui.histBusy ? 'A carregar histórico…' : 'Sem histórico disponível' + (hist?.errors?.length ? ': ' + esc(hist.errors.join(' · ')) : '.')}</p>`}
       <div class="perf">${PERIODS.map((p) => { const c = assetPeriodChange(sym, p.key, q); return `<div><div class="label">${p.label}</div><div class="v ${pnlClass(c)}">${fmtPct(c)}</div></div>`; }).join('')}</div>
       ${hist?.source ? `<p class="small muted">Histórico: ${esc(PROVIDERS[hist.source]?.name || hist.source)}, desde ${fmtDate(hist.dates[0])}${hist.partial ? ' (parcial)' : ''}.</p>` : ''}
     </div>
