@@ -12,7 +12,7 @@ export function chartHtml(spec, height = 240) {
   const id = 'ch' + ++seq;
   charts.set(id, spec);
   const legend = spec.series.length > 1
-    ? `<div class="legend">${spec.series.map((s) => `<span><i class="key ${s.role}"></i>${s.name}</span>`).join('')}</div>`
+    ? `<div class="legend">${spec.series.map((s) => `<span><i class="key ${s.role}${spec.signed && s.role === 'main' ? ' signed' : ''}"></i>${s.name}</span>`).join('')}</div>`
     : '';
   return `${legend}<div class="chart" data-chart="${id}" style="height:${height}px"></div>`;
 }
@@ -49,6 +49,9 @@ function draw(host, spec) {
   if (n < 2) { host.innerHTML = '<p class="muted small">Sem histórico suficiente para este período.</p>'; return; }
   const m = { l: 6, r: spec.hideAxis ? 8 : 64, t: 26, b: 22 };
   const all = spec.series.flatMap((s) => s.values).filter((v) => v != null && isFinite(v));
+  if (spec.signed && spec.baseline != null) all.push(spec.baseline);
+  const fx = spec.fmtX || fmtDate;
+  const ftip = spec.fmtTip || fx;
   let lo = Math.min(...all), hi = Math.max(...all);
   const pad = (hi - lo) * 0.14 || Math.abs(hi) * 0.05 || 1;
   lo -= pad; hi += pad;
@@ -70,11 +73,56 @@ function draw(host, spec) {
   const xt = Array.from({ length: nx }, (_, k) => Math.round((k * (n - 1)) / (nx - 1)));
   xt.forEach((i, k) => {
     const tx = el('text', { x: x(i), y: H - 6, class: 'axis', 'text-anchor': k === 0 ? 'start' : k === nx - 1 ? 'end' : 'middle' }, svg);
-    tx.textContent = fmtDate(spec.days[i]);
+    tx.textContent = fx(spec.days[i]);
   });
 
-  // linhas
-  spec.series.forEach((s) => {
+  // série principal colorida: verde acima da referência (investido ou 0%), vermelho abaixo
+  const mainS = spec.series.find((s) => s.role === 'main') || spec.series[0];
+  const refS = spec.series.find((s) => s.role === 'ref');
+  const refAt = (i) => (refS ? refS.values[i] : spec.baseline ?? 0);
+  const sign = (i) => Math.sign((mainS.values[i] ?? 0) - (refAt(i) ?? 0));
+  if (spec.signed) {
+    if (spec.baseline != null && !refS) el('line', { x1: m.l, x2: W - m.r, y1: y(spec.baseline), y2: y(spec.baseline), class: 'zero' }, svg);
+    if (refS) drawLine(refS.values, 'line ref');
+    // divide a linha em troços do mesmo sinal, com o ponto exato de cruzamento
+    const runs = [];
+    let cur = null;
+    const push = (sg, px, pv, pr) => {
+      if (!cur || cur.sg !== sg) { const last = cur?.pts[cur.pts.length - 1]; cur = { sg, pts: last ? [last] : [] }; runs.push(cur); }
+      cur.pts.push([px, pv, pr]);
+    };
+    for (let i = 0; i < n; i++) {
+      const v = mainS.values[i], r = refAt(i);
+      if (v == null || r == null) continue;
+      if (i > 0 && cur) {
+        const v0 = mainS.values[i - 1], r0 = refAt(i - 1);
+        const d0 = v0 - r0, d1 = v - r;
+        if (d0 * d1 < 0) {
+          const t = d0 / (d0 - d1);
+          const px = x(i - 1) + t * (x(i) - x(i - 1)), pv = v0 + t * (v - v0), pr = r0 + t * (r - r0);
+          cur.pts.push([px, pv, pr]);
+          cur = { sg: Math.sign(d1), pts: [[px, pv, pr]] }; runs.push(cur);
+        }
+      }
+      push(cur ? (Math.sign(v - r) || cur.sg) : (Math.sign(v - r) || 1), x(i), v, r);
+    }
+    for (const run of runs) {
+      const cls = run.sg < 0 ? 'down' : 'up';
+      const top = run.pts.map(([px, pv]) => `${px.toFixed(1)},${y(pv).toFixed(1)}`);
+      const bottom = run.pts.slice().reverse().map(([px, , pr]) => `${px.toFixed(1)},${y(pr).toFixed(1)}`);
+      el('path', { d: `M${top.join('L')}L${bottom.join('L')}Z`, class: 'band ' + cls }, svg);
+      el('path', { d: `M${top.join('L')}`, class: 'line main ' + cls }, svg);
+    }
+  }
+  function drawLine(values, cls) {
+    let d = '';
+    values.forEach((v, i) => { if (v != null && isFinite(v)) d += (d ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1); });
+    el('path', { d, class: cls }, svg);
+    return d;
+  }
+
+  // linhas (modo simples)
+  if (!spec.signed) spec.series.forEach((s) => {
     let d = '';
     s.values.forEach((v, i) => { if (v != null && isFinite(v)) d += (d ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1); });
     if (s.role === 'main') {
@@ -95,7 +143,7 @@ function draw(host, spec) {
     for (const [i, kind] of [[iMax, 'Máx'], [iMin, 'Mín']]) {
       if (i < 0) continue;
       const cx = x(i), cy = y(main.values[i]);
-      el('circle', { cx, cy, r: 4.5, class: 'mm ' + (kind === 'Máx' ? 'max' : 'min') }, svg);
+      el('circle', { cx, cy, r: 4.5, class: 'mm ' + (spec.signed ? (sign(i) < 0 ? 'down' : 'up') : '') }, svg);
       const anchor = cx < W * 0.2 ? 'start' : cx > (W - m.r) * 0.8 ? 'end' : 'middle';
       const below = cy + 18, above = cy - 10;
       const ty = kind === 'Máx' ? (above >= 12 ? above : below) : (below <= H - m.b - 2 ? below : above);
@@ -103,7 +151,7 @@ function draw(host, spec) {
       const a = el('tspan', { class: 'strong' }, t);
       a.textContent = `${kind} ${spec.fmt(main.values[i])}`;
       const b = el('tspan', { class: 'muted' }, t);
-      b.textContent = `  ${fmtDate(spec.days[i])}`;
+      b.textContent = `  ${fx(spec.days[i])}`;
     }
   }
 
@@ -124,17 +172,29 @@ function draw(host, spec) {
       const v = s.values[i];
       if (v == null) { dots[k].setAttribute('visibility', 'hidden'); return; }
       dots[k].setAttribute('cx', cx); dots[k].setAttribute('cy', y(v)); dots[k].setAttribute('visibility', 'visible');
+      if (spec.signed && s.role === 'main') dots[k].setAttribute('class', 'dot main ' + (sign(i) < 0 ? 'down' : 'up'));
     });
     tip.replaceChildren();
-    const dEl = document.createElement('div'); dEl.className = 'muted'; dEl.textContent = fmtDate(spec.days[i]); tip.appendChild(dEl);
+    const dEl = document.createElement('div'); dEl.className = 'muted'; dEl.textContent = ftip(spec.days[i]); tip.appendChild(dEl);
     spec.series.forEach((s) => {
       const row = document.createElement('div');
-      const key = document.createElement('i'); key.className = 'key ' + s.role;
+      const key = document.createElement('i'); key.className = 'key ' + s.role + (spec.signed && s.role === 'main' ? ' signed' : '');
       const val = document.createElement('strong'); val.textContent = spec.fmt(s.values[i]);
+      if (spec.signed && s.role === 'main' && !refS) val.className = sign(i) < 0 ? 'down' : sign(i) > 0 ? 'up' : '';
       const nm = document.createElement('span'); nm.className = 'muted'; nm.textContent = spec.series.length > 1 ? ' ' + s.name : '';
       row.append(key, val, nm);
       tip.appendChild(row);
     });
+    const g = spec.gainPct?.(i);
+    if (g != null && isFinite(g)) {
+      const row = document.createElement('div');
+      const val = document.createElement('strong');
+      val.className = g > 0 ? 'up' : g < 0 ? 'down' : '';
+      val.textContent = (spec.fmtGain || String)(g);
+      const nm = document.createElement('span'); nm.className = 'muted'; nm.textContent = ' ' + (spec.gainLabel || 'Ganho');
+      row.append(val, nm);
+      tip.appendChild(row);
+    }
     tip.style.display = 'block';
     const tw = tip.offsetWidth;
     tip.style.left = Math.min(W - tw - 4, Math.max(4, cx + (cx > W / 2 ? -tw - 12 : 12))) + 'px';

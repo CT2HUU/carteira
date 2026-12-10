@@ -1,9 +1,11 @@
 // Série diária do valor da carteira e desempenho por período.
 
 import { getHistory, closeAt, addDays, today } from './history.js';
+import { change24h } from './intraday.js';
 
 export const PERIODS = [
   { key: '1d', label: 'Hoje', short: '1D' },
+  { key: '24h', label: 'Últimas 24h', short: '24h' },
   { key: 'wtd', label: 'Esta semana', short: 'Sem.' },
   { key: 'mtd', label: 'Este mês', short: 'Mês' },
   { key: 'ytd', label: 'Este ano', short: 'YTD' },
@@ -132,6 +134,7 @@ export function periodSlice(S, key, pct = false) {
 // Variação de preço de um ativo no período (para a lista e para a página do ativo).
 export function assetPeriodChange(sym, key, quote) {
   if (key === '1d') return quote?.prev ? quote.price / quote.prev - 1 : null;
+  if (key === '24h') return change24h(sym, quote);
   const h = getHistory(sym);
   if (!h?.dates?.length) return null;
   const base = key === 'all' ? h.dates[0] : periodBase(key);

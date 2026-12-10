@@ -76,7 +76,9 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
 @media (max-width: 720px) {
   .hide-sm { display: none; }
   .only-sm { display: block; }
-  .perf { grid-template-columns: repeat(2, 1fr); }
+  .perf { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .perf > div { padding: 6px 8px; }
+  .perf .g { font-size: 11px; }
   .hbar { grid-template-columns: minmax(80px, 120px) 1fr 64px; }
   td .name { max-width: 110px; }
   th, td { padding: 8px 5px; font-size: 14px; }
@@ -112,7 +114,7 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
 .chips { display: flex; gap: 4px; flex-wrap: wrap; }
 .chips button { padding: 4px 10px; font-size: 13px; border-radius: 999px; background: transparent; }
 .chips button.on { background: var(--panel2); border-color: var(--accent); color: var(--text); }
-.perf { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-top: 10px; }
+.perf { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; margin-top: 10px; }
 .perf > div { background: var(--panel2); border-radius: 8px; padding: 8px 10px; }
 .perf .label { font-size: 12px; color: var(--muted); }
 .perf .v { font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -123,3 +125,13 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 .grid2 .panel { margin-top: 0; }
 .privacy-btn { margin-left: auto; background: transparent; border: 1px solid var(--line); }
+.chart .line.main.up { stroke: var(--up); }
+.chart .line.main.down { stroke: var(--down); }
+.chart .band { opacity: .12; stroke: none; }
+.chart .band.up { fill: var(--up); }
+.chart .band.down { fill: var(--down); }
+.chart .mm.up, .chart .dot.main.up { fill: var(--up); }
+.chart .mm.down, .chart .dot.main.down { fill: var(--down); }
+.chart .zero { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; }
+.chart .tip .up { color: var(--up); } .chart .tip .down { color: var(--down); }
+.key.signed { border-image: linear-gradient(90deg, var(--up) 50%, var(--down) 50%) 1; }

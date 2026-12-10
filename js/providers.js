@@ -450,6 +450,73 @@ cryptocompare.fetchHistory = async function (inst, from, ctx) {
   return series(rows, 'EUR');
 };
 
+// ---------------------------------------------------------------- Intradiário (últimas 24 h, barras de 15 min)
+// fetchIntraday(inst, ctx) -> { times: [ms...], closes: [...], ccy }
+
+function intra(rows, ccy) {
+  const f = normalizeCurrency(1, ccy || 'EUR');
+  const ok = rows.filter(([t, c]) => t && c != null && isFinite(c) && c > 0).sort((a, b) => a[0] - b[0]);
+  if (!ok.length) throw new Error('sem dados intradiários');
+  return { times: ok.map((r) => r[0]), closes: ok.map((r) => Number(r[1]) * f.price), ccy: f.ccy };
+}
+const dayAgo = () => Math.floor(Date.now() / 1000) - 86400 - 1800;
+
+yahoo.fetchIntraday = async function (inst, ctx) {
+  const sym = isCrypto(inst) ? (inst.overrides?.yahoo || inst.symbol + '-EUR') : stockSymbol(inst, 'yahoo');
+  const d = await json(await ctx.get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=5d&interval=15m`, { cors: this.cors }));
+  const r = d?.chart?.result?.[0];
+  if (!r?.timestamp) throw new Error('sem dados intradiários');
+  const c = r.indicators.quote[0].close;
+  return intra(r.timestamp.map((t, k) => [t * 1000, c[k]]), r.meta.currency);
+};
+
+twelvedata.fetchIntraday = async function (inst, ctx) {
+  let params;
+  if (isCrypto(inst)) params = `symbol=${encodeURIComponent(inst.symbol + '/EUR')}`;
+  else {
+    const s = stockSymbol(inst, 'twelvedata');
+    params = `symbol=${encodeURIComponent(s.symbol)}` + (s.exchange ? `&exchange=${encodeURIComponent(s.exchange)}` : '');
+  }
+  const d = await json(await ctx.get(`https://api.twelvedata.com/time_series?${params}&interval=15min&outputsize=200&timezone=UTC&apikey=${ctx.key}`, { cors: this.cors }));
+  if (d.status === 'error') throw new Error(d.message || 'erro');
+  const ccy = d.meta?.currency || (isCrypto(inst) ? 'EUR' : MARKETS[marketOf(inst)].ccy);
+  return intra((d.values || []).map((v) => [Date.parse(v.datetime.replace(' ', 'T') + 'Z'), Number(v.close)]), ccy);
+};
+
+coingecko.fetchIntraday = async function (inst, ctx) {
+  const id = cryptoId(inst, 'coingecko');
+  if (!id) throw new Error('id desconhecido');
+  const key = ctx.key ? `&x_cg_demo_api_key=${encodeURIComponent(ctx.key)}` : '';
+  const d = await json(await ctx.get(`https://api.coingecko.com/api/v3/coins/${id}/market_chart?vs_currency=eur&days=1${key}`, { cors: this.cors }));
+  return intra((d.prices || []).map(([t, p]) => [t, p]), 'EUR');
+};
+
+cryptocompare.fetchIntraday = async function (inst, ctx) {
+  const sym = inst.overrides?.cryptocompare || inst.symbol;
+  const d = await json(await ctx.get(`https://min-api.cryptocompare.com/data/v2/histominute?fsym=${sym}&tsym=EUR&aggregate=15&limit=100${this.keyParam(ctx)}`, { cors: this.cors }));
+  if (d.Response === 'Error') throw new Error(d.Message || 'erro');
+  return intra((d.Data?.Data || []).map((r) => [r.time * 1000, r.close]), 'EUR');
+};
+
+kraken.fetchIntraday = async function (inst, ctx) {
+  const base = cryptoId(inst, 'kraken') || inst.symbol;
+  const d = await json(await ctx.get(`https://api.kraken.com/0/public/OHLC?pair=${base}EUR&interval=15&since=${dayAgo()}`, { cors: this.cors }));
+  if (d.error?.length) throw new Error(d.error[0]);
+  const rows = Object.entries(d.result || {}).find(([k]) => k !== 'last')?.[1] || [];
+  return intra(rows.map((r) => [r[0] * 1000, Number(r[4])]), 'EUR');
+};
+
+binance.fetchIntraday = async function (inst, ctx) {
+  const base = inst.overrides?.binance || inst.symbol;
+  for (const [q, ccy] of [['EUR', 'EUR'], ['USDT', 'USD']]) {
+    const res = await ctx.get(`https://api.binance.com/api/v3/klines?symbol=${base}${q}&interval=15m&limit=110`, { cors: this.cors });
+    if (res.status === 400) continue;
+    const d = await json(res);
+    return intra(d.map((k) => [k[0] + 15 * 60000, Number(k[4])]), ccy);
+  }
+  throw new Error('par inexistente');
+};
+
 export const PROVIDERS = { yahoo, twelvedata, alphavantage, finnhub, eodhd, stooq, coingecko, cryptocompare, kraken, binance, coinbase, frankfurter, erapi };
 
 // Ordem por omissão (o utilizador pode reordenar nas definições).
