@@ -4,7 +4,7 @@ import { refreshQuotes, refreshFx, ensureFxHistory, rate, trail, unavailableReas
 import { computePortfolio, neededCurrencies, openInstruments } from './portfolio.js';
 import { parseFile, mergeImport, txKey } from './importers.js';
 import { MARKETS, marketFromSymbol, marketOf, baseTicker } from './markets.js';
-import { fmtMoney, fmtNum, fmtPrice, fmtPct, fmtDate, fmtAge, esc, uid } from './util.js';
+import { fmtMoney, fmtNum, fmtPrice, fmtPct, fmtDate, fmtAge, esc, uid, normalizeProxy } from './util.js';
 import { refreshHistory, getHistory, clearHistory } from './history.js';
 import { PERIODS, buildSeries, periodReturn, periodSlice, assetPeriodChange, assetSlice } from './series.js';
 import { chartHtml, mountCharts } from './chart.js';
@@ -745,20 +745,12 @@ async function testProvider(id, kind) {
   }
 }
 
-// Aceita só o endereço do worker e completa com "?url={url}".
-export function normalizeProxy(v) {
-  v = (v || '').trim();
-  if (!v) return '';
-  if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
-  if (v.includes('{url}')) return v;
-  if (/[?&]url=$/.test(v)) return v + '{url}';
-  return v.replace(/\/+$/, '') + '/?url={url}';
-}
-
 async function testProxy() {
   const out = $app.querySelector('[data-proxy-result]');
-  const proxy = store.settings.proxy;
+  const field = $app.querySelector('[data-set=proxy]');
+  const proxy = normalizeProxy(field?.value || store.settings.proxy);
   if (!proxy) { out.textContent = 'Indica primeiro o endereço do worker.'; return; }
+  if (proxy !== store.settings.proxy) { store.settings.proxy = proxy; store.saveSettings(); }
   out.textContent = 'A testar…';
   const say = (ok, msg) => { out.innerHTML = `<span class="${ok ? 'up' : 'down'}">${ok ? 'OK' : 'Falhou'}</span>: ${msg}`; };
   // 1) o endereço responde como o nosso worker?

@@ -72,3 +72,14 @@ export function normalizeCurrency(price, ccy) {
 export function isoDay(d) {
   return new Date(d).toISOString().slice(0, 10);
 }
+
+// Aceita só o endereço do worker e completa com "?url={url}".
+export function normalizeProxy(v) {
+  v = (v || '').trim();
+  if (!v) return '';
+  if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+  if (v.includes('{url}')) return v;
+  if (/[?&]url=$/.test(v)) return v + '{url}';
+  return v.replace(/\/+$/, '') + '/?url={url}';
+}
+

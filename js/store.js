@@ -1,5 +1,6 @@
 // Persistência local (localStorage). Nada sai do browser exceto os pedidos de cotações.
 import { DEFAULT_ORDER } from './providers.js';
+import { normalizeProxy } from './util.js';
 
 const KEYS = { data: 'carteira.data.v1', settings: 'carteira.settings.v1', cache: 'carteira.cache.v1' };
 
@@ -40,6 +41,7 @@ export const store = {
     const s = this.settings;
     const def = defaultSettings();
     for (const k of Object.keys(def)) if (s[k] == null) s[k] = def[k];
+    s.proxy = normalizeProxy(s.proxy);
     for (const kind of Object.keys(DEFAULT_ORDER)) {
       const cur = (s.order[kind] || []).filter((id) => DEFAULT_ORDER[kind].includes(id));
       for (const id of DEFAULT_ORDER[kind]) if (!cur.includes(id)) cur.push(id);

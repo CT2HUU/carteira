@@ -1,5 +1,5 @@
 // Service worker: guarda a app para funcionar offline. Cotações nunca são guardadas aqui.
-const VERSION = 'carteira-v4';
+const VERSION = 'carteira-v5';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/store.js', 'js/providers.js', 'js/quotes.js', 'js/portfolio.js', 'js/importers.js', 'js/markets.js', 'js/util.js', 'js/history.js', 'js/series.js', 'js/chart.js', 'js/intraday.js',
