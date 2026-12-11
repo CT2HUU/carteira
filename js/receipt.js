@@ -168,10 +168,13 @@ export function parseReceipt(text) {
   }
 
   // Notificação da Saxo: "Comprou 21 SXRV:xetr Acções @ 1,389.00"
-  if ((m = new RegExp(`\\b(comprou|vendeu|bought|sold)\\s+(${NUM})\\s+[A-Z0-9]{1,6}:[a-z]{3,6}[^@\\n]*@\\s*(${CCY})?\\s*(${NUM})`, 'i').exec(t))) {
+  if ((m = new RegExp(`\\b(comprou|vendeu|bought|sold)\\s+(${NUM})\\s+[A-Z0-9]{1,6}:[a-z]{3,6}[^@©®]{0,40}[@©®]\\s*(${CCY})?\\s*(${NUM})`, 'i').exec(t))) {
     out.type = /vendeu|sold/i.test(m[1]) ? 'SELL' : 'BUY';
     out.qty = parseNum(m[2]); out.price = parseNum(m[4]);
   }
+  // "Comprou 21 ..." sem preço reconhecido: procura o preço a seguir a um @
+  if (out.qty == null && (m = new RegExp(`\\b(comprou|vendeu|bought|sold)\\s+(${NUM})\\b`, 'i').exec(t))) out.qty = parseNum(m[2]);
+  if (out.qty != null && out.price == null && (m = new RegExp(`[@©®]\\s*(${CCY})?\\s*(${NUM})`).exec(t))) out.price = parseNum(m[2]);
   // Quantidade e preço: "10 @ 1,541.40" (Saxo) ou rótulos
   if (out.qty == null && (m = new RegExp(`(${NUM})\\s*@\\s*(${CCY})?\\s*(${NUM})`).exec(t))) {
     out.qty = parseNum(m[1]); out.price = parseNum(m[3]);
@@ -188,8 +191,10 @@ export function parseReceipt(text) {
   const fee = labeled(lines, /\b(comiss[ãa]o|comissao|commission|fee|fees|taxa|custos de transa[çc][ãa]o)\b/i, { skipRe: /taxa de abertura|exchange rate|taxa de c[âa]mbio/i });
   if (fee) { out.fee = Math.abs(fee.n); out.feeCcy = fee.ccy; }
 
-  if (out.qty && !out.price && out.total) out.price = out.total / out.qty;
-  if (!out.qty && out.price && out.total) out.qty = out.total / out.price;
+  // O "total" das confirmações normalmente já inclui a comissão (ex.: Saxo "No total paga").
+  const net = out.total != null ? (out.fee && (!out.feeCcy || out.feeCcy === out.ccy) ? (out.type === 'SELL' ? out.total + out.fee : out.total - out.fee) : out.total) : null;
+  if (out.qty && !out.price && net) out.price = net / out.qty;
+  if (!out.qty && out.price && net) out.qty = net / out.price;
   if (!out.ccy) { const c = new RegExp(`\\b(${CCY})\\b`).exec(t) || /[€$£]/.exec(t); out.ccy = ccyOf(c?.[1] || c?.[0]) || (out.market ? MARKETS[out.market]?.ccy : null) || 'EUR'; }
   out.feeCcy ??= out.ccy;
   out.date = findDate(t);
