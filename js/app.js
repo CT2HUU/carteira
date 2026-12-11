@@ -11,7 +11,7 @@ import { chartHtml, mountCharts } from './chart.js';
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-11 (12)';
+export const APP_VERSION = '2026-12-11 (13)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -470,6 +470,10 @@ function viewGeneral() {
       <label>Valores<select data-set="hideValues">
         <option value="" ${!s.hideValues ? 'selected' : ''}>Mostrar valores</option>
         <option value="1" ${s.hideValues ? 'selected' : ''}>Modo privado (só percentagens)</option>
+      </select></label>
+      <label>Ao abrir a app<select data-set="hideOnOpen">
+        <option value="hide" ${s.hideOnOpen !== 'last' ? 'selected' : ''}>Ocultar sempre os valores</option>
+        <option value="last" ${s.hideOnOpen === 'last' ? 'selected' : ''}>Como estava da última vez</option>
       </select></label>
     </div>
     <h2>Cotações e cálculos</h2>
@@ -934,6 +938,8 @@ async function testProxy() {
 
 // ---------------------------------------------------------------- arranque
 
+// Ao abrir, começa com os valores ocultos (a não ser que o utilizador prefira o último estado).
+if (store.settings.hideOnOpen !== 'last' && !store.settings.hideValues) { store.settings.hideValues = true; store.saveSettings(); }
 store.on(render);
 render();
 refreshAll();
