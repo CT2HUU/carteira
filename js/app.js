@@ -11,7 +11,7 @@ import { chartHtml, mountCharts } from './chart.js';
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-11 (11)';
+export const APP_VERSION = '2026-12-11 (12)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -445,7 +445,7 @@ function viewTxForm(id) {
       <label>Moeda da comissão<input name="feeCcy" value="${esc(tx?.feeCcy || '')}" maxlength="3" placeholder="igual"></label>
       <label>Corretora<input name="broker" value="${esc(tx?.broker || '')}" placeholder="ex.: Saxo"></label>
       <label class="full">Notas<input name="notes" value="${esc(tx?.notes || '')}"></label>
-      <div class="full small muted" data-total></div>
+      <div class="full" data-total style="font-weight:600"></div>
       <div class="full"><button class="primary">Guardar</button></div>
     </form>`;
 }
@@ -748,8 +748,24 @@ function prefillFromSymbol(form) {
 function updateTotalHint() {
   const f = $app.querySelector('form[data-form=tx]');
   if (!f) return;
-  const total = Number(f.qty.value) * Number(f.price.value);
-  f.querySelector('[data-total]').textContent = total ? `Total: ${fmtMoney(total, (f.ccy.value || 'EUR').toUpperCase())}${f.fee.value ? ` + comissão ${fmtMoney(Number(f.fee.value), (f.feeCcy.value || f.ccy.value || 'EUR').toUpperCase())}` : ''}` : '';
+  const out = f.querySelector('[data-total]');
+  const gross = Number(f.qty.value) * Number(f.price.value);
+  if (!gross) { out.textContent = ''; return; }
+  const ccy = (f.ccy.value || 'EUR').toUpperCase();
+  const fee = Number(f.fee.value) || 0;
+  const feeCcy = (f.feeCcy.value || ccy).toUpperCase();
+  let sym = f.symbol.value.trim().toUpperCase() || 'ativo';
+  const mk = f.itype.value === 'CRYPTO' ? 'CRYPTO' : f.market.value;
+  if (sym !== 'ativo' && mk !== 'CRYPTO' && !/\.[A-Z]{1,2}$/.test(sym) && MARKETS[mk]?.suffix) sym += MARKETS[mk].suffix;
+  const sell = f.type.value === 'SELL';
+  const part = `${fmtMoney(gross, ccy)} de ${sym}`;
+  let txt;
+  if (!fee) txt = `Total ${sell ? 'recebido' : 'pago'}: ${fmtMoney(gross, ccy)}`;
+  else if (feeCcy === ccy) {
+    const total = sell ? gross - fee : gross + fee;
+    txt = `Total ${sell ? 'recebido' : 'pago'}: ${fmtMoney(total, ccy)} = ${part} ${sell ? '−' : '+'} comissão ${fmtMoney(fee, ccy)}`;
+  } else txt = `${part} ${sell ? '−' : '+'} comissão ${fmtMoney(fee, feeCcy)}`;
+  out.textContent = txt;
 }
 
 function saveTx(f, fd) {
