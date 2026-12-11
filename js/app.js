@@ -11,7 +11,7 @@ import { chartHtml, mountCharts } from './chart.js';
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-10 (9)';
+export const APP_VERSION = '2026-12-11 (10)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -422,10 +422,10 @@ function viewTxForm(id) {
   const local = tx ? new Date(new Date(tx.date).getTime() - new Date(tx.date).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : now;
   const syms = Object.keys(store.data.instruments).sort();
   return `<p><a href="#/transacoes">← Transações</a></p>
-    <h1>${tx0 ? 'Editar transação' : draft ? 'Confirmar transação lida da imagem' : 'Nova transação'}</h1>
+    <h1>${tx0 ? 'Editar transação' : draft ? 'Confirmar transação lida' : 'Nova transação'}</h1>
     ${draft ? `<div class="note${ui.draft.missing?.length ? ' warn' : ''}">
       <div style="display:flex;gap:12px;align-items:flex-start">
-        <img src="${ui.draft.image}" alt="Captura de ecrã" style="max-height:160px;max-width:90px;border-radius:6px;border:1px solid var(--line)">
+        ${ui.draft.image ? `<img src="${ui.draft.image}" alt="Captura de ecrã" style="max-height:160px;max-width:90px;border-radius:6px;border:1px solid var(--line)">` : ''}
         <div class="small">${ui.draft.missing?.length ? `Não consegui ler: <strong>${ui.draft.missing.map((k) => ({ symbol: 'símbolo', qty: 'quantidade', price: 'preço', date: 'data' }[k])).join(', ')}</strong>. Completa à mão.` : 'Confirma os campos antes de guardar.'}
           ${ui.draft.broker ? `<br>Corretora reconhecida: <strong>${esc(ui.draft.broker)}</strong>.` : ''}
           <details><summary>Texto lido</summary><pre style="white-space:pre-wrap;font-size:11px">${esc(ui.draft.text)}</pre></details>
@@ -490,6 +490,12 @@ function viewImport() {
       <p class="small muted">Capturas de ecrã: a app lê o texto da imagem neste dispositivo (a imagem não é enviada para lado nenhum) e preenche a transação para confirmares. Funciona com Saxo, eToro, Kraken e a maioria das confirmações de ordens. Também podes colar uma imagem (Ctrl+V).</p>
       <p class="small muted">Transações repetidas são ignoradas, por isso podes importar a mesma exportação várias vezes.</p>
       ${ui.ocr ? `<p class="small"><strong>${esc(ui.ocr)}</strong></p>` : ''}
+    </div>
+    <div class="panel">
+      <strong>Ou cola o texto da confirmação</strong>
+      <p class="small muted" style="margin:4px 0 8px">Por exemplo, a notificação da Saxo "Comprou 21 SXRV:xetr Acções @ 1,389.00 comissão 24.27 EUR…".</p>
+      <textarea data-receipt-text rows="4" placeholder="Cola aqui o texto"></textarea>
+      <div class="bar" style="margin-bottom:0"><button class="primary" data-act="parse-text">Ler texto</button></div>
     </div>
     ${p ? `<div class="note">
       <strong>${esc(p.fileName)}</strong>: ${p.imp.transactions.length} transações, ${Object.keys(p.imp.instruments).length} ativos${p.imp.skipped.length ? `, ${p.imp.skipped.length} linhas ignoradas (${esc(p.imp.skipped.slice(0, 3).join('; '))}…)` : ''}.
@@ -598,6 +604,12 @@ $app.addEventListener('click', async (e) => {
   const act = el.dataset.act;
   const s = store.settings;
   if (act === 'refresh') refreshAll(true);
+  else if (act === 'parse-text') {
+    const text = $app.querySelector('[data-receipt-text]')?.value || '';
+    if (!text.trim()) { toast('Cola primeiro o texto.'); return; }
+    ui.draft = { ...parseReceipt(text), text, image: null };
+    location.hash = '#/nova';
+  }
   else if (act === 'theme') { s.theme = el.dataset.v; store.saveSettings(); }
   else if (act === 'chart-period') { ui.chartPeriod = el.dataset.p; render(); }
   else if (act === 'asset-period') { ui.assetPeriod = el.dataset.p; render(); }

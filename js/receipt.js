@@ -143,8 +143,8 @@ export function parseReceipt(text) {
   const out = { type: 'BUY', notes: [] };
 
   out.broker = /saxo/i.test(t) ? 'Saxo' : /kraken/i.test(t) ? 'Kraken' : /etoro/i.test(t) ? 'eToro' : /binance/i.test(t) ? 'Binance' : /revolut/i.test(t) ? 'Revolut' : '';
-  if (/\b(venda|vend[ae]r|vendid[oa]|sell|sold|short)\b/i.test(t)) out.type = 'SELL';
-  if (/\b(compra|comprar|comprad[oa]|buy|bought|long)\b/i.test(t)) out.type = 'BUY';
+  if (/\b(venda|vend[ae]r|vendeu|vendid[oa]|sell|sold|short)\b/i.test(t)) out.type = 'SELL';
+  if (/\b(compra|comprar|comprou|comprad[oa]|buy|bought|long)\b/i.test(t)) out.type = 'BUY';
 
   // Símbolo: "SXRV:xetr" (Saxo), "BTC/EUR" ou "BTC-EUR" (cripto), "AAPL.US", ou ticker em maiúsculas numa linha própria
   let m = /\b([A-Z0-9]{1,6}):([a-z]{3,6})\b/i.exec(t);
@@ -153,7 +153,7 @@ export function parseReceipt(text) {
     out.market = EXCH_CODES[m[2].toLowerCase()];
     out.broker ||= 'Saxo'; // o formato TICKER:bolsa é o da Saxo
     const idx = lines.findIndex((l) => l.includes(m[0]));
-    if (idx > 0) out.name = lines[idx - 1].replace(/^[^A-Za-z0-9]+/, '').replace(/^(ETF|ETC|ETN|STK|ACT)\s+/, '').trim();
+    if (idx > 0 && !/confirma|transa|ordem|order|notifica/i.test(lines[idx - 1]) && !lines[idx - 1].includes('@')) out.name = lines[idx - 1].replace(/^[^A-Za-z0-9]+/, '').replace(/^(ETF|ETC|ETN|STK|ACT)\s+/, '').trim();
   }
   if (!out.symbol && (m = /\b([A-Z]{2,6})\s*[/-]\s*(EUR|USD|USDT|USDC)\b/.exec(t))) { out.symbol = m[1]; out.market = 'CRYPTO'; out.ccy = m[2] === 'EUR' ? 'EUR' : 'USD'; }
   if (!out.symbol) {
@@ -167,8 +167,13 @@ export function parseReceipt(text) {
     if (ml) out.market = marketFromExchangeName(ml);
   }
 
+  // Notificação da Saxo: "Comprou 21 SXRV:xetr Acções @ 1,389.00"
+  if ((m = new RegExp(`\\b(comprou|vendeu|bought|sold)\\s+(${NUM})\\s+[A-Z0-9]{1,6}:[a-z]{3,6}[^@\\n]*@\\s*(${CCY})?\\s*(${NUM})`, 'i').exec(t))) {
+    out.type = /vendeu|sold/i.test(m[1]) ? 'SELL' : 'BUY';
+    out.qty = parseNum(m[2]); out.price = parseNum(m[4]);
+  }
   // Quantidade e preço: "10 @ 1,541.40" (Saxo) ou rótulos
-  if ((m = new RegExp(`(${NUM})\\s*@\\s*(${CCY})?\\s*(${NUM})`).exec(t))) {
+  if (out.qty == null && (m = new RegExp(`(${NUM})\\s*@\\s*(${CCY})?\\s*(${NUM})`).exec(t))) {
     out.qty = parseNum(m[1]); out.price = parseNum(m[3]);
   }
   // "0.01234 BTC" (cripto, Kraken)
