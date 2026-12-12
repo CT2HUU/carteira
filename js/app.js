@@ -11,7 +11,7 @@ import { chartHtml, mountCharts } from './chart.js';
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-11 (13)';
+export const APP_VERSION = '2026-12-12 (14)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -38,9 +38,24 @@ function toast(msg, ms = 3000) {
 
 // Transações filtradas pela corretora escolhida (as "carteiras" do Delta).
 const brokerOf = (t) => t.broker || 'Sem corretora';
+// Filtro por classe de ativo: vazio = tudo; senão só as classes escolhidas (cumulativas).
+const TYPE_FILTERS = [['FUND', 'ETFs'], ['STOCK', 'Ações'], ['CRYPTO', 'Cripto']];
+const typeOf = (t) => store.data.instruments[t.symbol]?.type || 'STOCK';
 function viewData() {
-  if (!ui.broker) return store.data;
-  return { ...store.data, transactions: store.data.transactions.filter((t) => brokerOf(t) === ui.broker) };
+  const types = ui.types || [];
+  if (!ui.broker && !types.length) return store.data;
+  return { ...store.data, transactions: store.data.transactions.filter((t) => (!ui.broker || brokerOf(t) === ui.broker) && (!types.length || types.includes(typeOf(t)))) };
+}
+function filterBar(brokers) {
+  const types = ui.types || [];
+  return `<div class="bar">
+    ${brokers.length > 1 ? `<select data-act="broker" style="width:auto"><option value="">Todas as corretoras</option>${brokers.map((b) => `<option ${ui.broker === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>` : ''}
+    <div class="seg" role="group" aria-label="Classes de ativos">${TYPE_FILTERS.map(([k, l]) => {
+      const on = types.includes(k);
+      return `<button type="button" data-act="type-filter" data-t="${k}" aria-pressed="${on}" class="${on ? 'on' : ''}">${l}</button>`;
+    }).join('')}</div>
+    ${types.length ? '<button type="button" class="icon" data-act="type-clear" title="Mostrar tudo">✕ tudo</button>' : ''}
+  </div>`;
 }
 function firstDates(data) {
   const f = {};
@@ -208,8 +223,9 @@ function viewPortfolio() {
   }).join('');
   const colLabel = ui.col === 'total' ? 'G/P' : `Var. ${PERIODS.find((p) => p.key === ui.col).short}`;
 
-  return `<h1>Carteira${ui.broker ? ` <span class="muted small">${esc(ui.broker)}</span>` : ''}</h1>
-    ${brokers.length > 1 ? `<div class="bar"><select data-act="broker" style="width:auto"><option value="">Todas as corretoras</option>${brokers.map((b) => `<option ${ui.broker === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>` : ''}
+  const filt = [ui.broker, ...(ui.types || []).map((t) => TYPE_FILTERS.find((x) => x[0] === t)[1])].filter(Boolean).join(' + ');
+  return `<h1>Carteira${filt ? ` <span class="muted small">${esc(filt)}</span>` : ''}</h1>
+    ${filterBar(brokers)}
     <div class="cards">
       <div class="card"><div class="label">Valor atual</div><div class="value">${money(totals.valueEUR)}</div><div class="sub muted">${holdings.filter((h) => !h.closed).length} posições</div></div>
       <div class="card"><div class="label">Investido</div><div class="value">${money(totals.costEUR)}</div><div class="sub muted">comissões ${money(totals.feesEUR)}</div></div>
@@ -251,7 +267,7 @@ function hbars(rows) {
 
 function viewAnalysis() {
   const data = viewData();
-  if (!data.transactions.length) return '<h1>Análise</h1><p class="muted">Sem transações.</p>';
+  if (!data.transactions.length) return `<h1>Análise</h1>${filterBar([...new Set(store.data.transactions.map(brokerOf))].sort())}<p class="muted">Sem transações com estes filtros.</p>`;
   const { holdings, totals } = computePortfolio(data, { quotes: store.cache.quotes, rate, costFx: store.settings.costFx });
   const open = holdings.filter((h) => !h.closed && h.valueEUR != null);
   const group = (fn) => {
@@ -280,6 +296,7 @@ function viewAnalysis() {
   const valueLabel = (rows) => rows.map(([k, v, pct]) => [k, v, hidden() ? pct : `${pct}`]);
 
   return `<h1>Análise</h1>
+    ${filterBar([...new Set(store.data.transactions.map(brokerOf))].sort())}
     <div class="grid2">
       <div class="panel"><strong>Por classe</strong>${hbars(valueLabel(byType))}</div>
       <div class="panel"><strong>Por moeda</strong>${hbars(valueLabel(byCcy))}</div>
@@ -614,6 +631,12 @@ $app.addEventListener('click', async (e) => {
     ui.draft = { ...parseReceipt(text), text, image: null };
     location.hash = '#/nova';
   }
+  else if (act === 'type-filter') {
+    const set = new Set(ui.types || []);
+    if (set.has(el.dataset.t)) set.delete(el.dataset.t); else set.add(el.dataset.t);
+    ui.types = set.size === TYPE_FILTERS.length ? [] : [...set];
+    render();
+  } else if (act === 'type-clear') { ui.types = []; render(); }
   else if (act === 'theme') { s.theme = el.dataset.v; store.saveSettings(); }
   else if (act === 'chart-period') { ui.chartPeriod = el.dataset.p; render(); }
   else if (act === 'asset-period') { ui.assetPeriod = el.dataset.p; render(); }
