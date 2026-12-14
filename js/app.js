@@ -9,10 +9,11 @@ import { refreshHistory, getHistory, clearHistory } from './history.js';
 import { PERIODS, buildSeries, periodReturn, periodSlice, assetPeriodChange, assetSlice } from './series.js';
 import { chartHtml, mountCharts } from './chart.js';
 import { gaugeHtml, mountGauges } from './gauge.js';
+import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NAME } from './dividends.js';
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-14 (15)';
+export const APP_VERSION = '2026-12-14 (16)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -92,6 +93,9 @@ async function refreshAll(force = false) {
     const histInsts = [...new Set([...store.data.transactions.map((t) => t.symbol), ...(store.data.watchlist || [])])]
       .map((s) => store.data.instruments[s]).filter(Boolean);
     await refreshHistory(histInsts, fd);
+    render();
+    // dividendos (1× por dia): ações e ETFs com transações + lista de observação
+    await refreshDividends(histInsts.filter((i) => i.type !== 'CRYPTO'), { force });
   } catch (e) {
     toast('Erro ao atualizar: ' + e.message);
   } finally {
@@ -220,6 +224,105 @@ function compositionGauge(S, data, holdings, totals) {
   });
 }
 
+// ---------------------------------------------------------------- dividendos
+
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const fmtShort = (d) => `${+d.slice(8, 10)} ${MESES[+d.slice(5, 7) - 1]}`;
+const FREQ = { 12: 'Mensal', 4: 'Trimestral', 2: 'Semestral', 1: 'Anual' };
+const divTag = (u) => (u.estimated ? '<span class="badge est" title="Estimativa a partir do histórico de pagamentos">estimado</span>' : '<span class="badge ok" title="Pagamento já anunciado pela empresa">anunciado</span>');
+const divDateTitle = (u) => (u.payKnown ? `Pagamento ${fmtDate(u.pay)} · ex-dividendo ${fmtDate(u.ex)}` : u.pay ? `Pagamento previsto ${fmtDate(u.pay)} · ex-dividendo ${fmtDate(u.ex)}` : `Ex-dividendo ${fmtDate(u.ex)} (data de pagamento desconhecida)`);
+
+function dividendCard(data, holdings, totals) {
+  const D = portfolioDividends(data, holdings, rate);
+  if (!D.upcoming.length && !D.received.length) return '';
+  const n = D.upcoming[0];
+  const yieldTxt = totals.valueEUR > 0 ? fmtPct(D.next12 / totals.valueEUR).replace('+', '') : '—';
+  return `<a class="panel divcard" href="#/analise" title="Ver calendário de dividendos">
+    <div><div class="label">Dividendos · próximos 12 meses</div>
+      <div class="value">${hidden() ? yieldTxt : fmtMoney(D.next12)}</div>
+      <div class="sub muted">${hidden() ? 'da carteira, brutos' : `${yieldTxt} da carteira · brutos`}</div></div>
+    ${n ? `<div><div class="label">Próximo</div>
+      <div class="value sm">${esc(n.symbol)} · ${fmtShort(n.date)}</div>
+      <div class="sub muted">${fmtPrice(n.amount, n.ccy)}/ação${hidden() ? '' : ` × ${fmtNum(n.qty, 4)} = ${fmtMoney(n.eur)}`} ${divTag(n)}</div></div>` : ''}
+    <span class="chev">›</span>
+  </a>`;
+}
+
+function dividendCalendar(data, holdings, totals) {
+  const D = portfolioDividends(data, holdings, rate);
+  if (!D.upcoming.length && !D.received.length) {
+    return `<h2>Dividendos</h2><p class="small muted">${ui.histBusy || ui.busy ? 'A carregar dividendos…' : 'Sem dividendos previstos para estes ativos (ETFs de acumulação e cripto não pagam). Os dados de dividendos precisam do proxy.'}</p>`;
+  }
+  const now = new Date();
+  const months = Array.from({ length: 13 }, (_, k) => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + k, 1)); return d.toISOString().slice(0, 7); });
+  const by = months.map((m) => {
+    const items = D.upcoming.filter((u) => u.date.slice(0, 7) === m);
+    const ann = items.filter((u) => !u.estimated).reduce((s, u) => s + (u.eur || 0), 0);
+    const est = items.filter((u) => u.estimated).reduce((s, u) => s + (u.eur || 0), 0);
+    return { m, items, ann, est };
+  });
+  const max = Math.max(...by.map((b) => b.ann + b.est), 0) || 1;
+  const mLabel = (m) => MESES[+m.slice(5, 7) - 1];
+  const bars = by.map((b) => {
+    const tot = b.ann + b.est;
+    const tip = `${mLabel(b.m)} ${b.m.slice(0, 4)}: ${hidden() ? '' : fmtMoney(tot) + ' · '}${b.items.map((u) => u.symbol + (u.estimated ? ' (est.)' : '')).join(', ') || 'sem pagamentos'}`;
+    return `<div class="dcol" title="${esc(tip)}">
+      <div class="dval hide-sm">${tot && !hidden() ? esc(compactEur(tot)) : ''}</div>
+      <div class="dstack">
+        ${b.est ? `<div class="dbar est" style="height:${((b.est / max) * 100).toFixed(1)}%"></div>` : ''}
+        ${b.ann ? `<div class="dbar ann" style="height:${((b.ann / max) * 100).toFixed(1)}%"></div>` : ''}
+      </div>
+      <div class="dlab">${mLabel(b.m)}</div></div>`;
+  }).join('');
+  const rows = D.upcoming.map((u) => `<tr class="click" data-go="#/ativo/${encodeURIComponent(u.symbol)}">
+      <td title="${esc(divDateTitle(u))}">${fmtDate(u.date)}<div class="small">${divTag(u)}${u.pay ? '' : ' <span class="muted">ex-div.</span>'}</div></td>
+      <td class="sym">${esc(u.symbol)}<div class="name">${esc(u.name)}</div></td>
+      <td class="num hide-sm">${fmtPrice(u.amount, u.ccy)}</td>
+      <td class="num">${money(u.eur)}<div class="small muted">${hidden() ? fmtPrice(u.amount, u.ccy) + '/ação' : fmtNum(u.qty, 4) + ' × ' + fmtPrice(u.amount, u.ccy)}</div></td></tr>`).join('');
+  return `<h2>Dividendos</h2>
+    <div class="grid2">
+      <div class="panel"><div class="label muted small">Previstos nos próximos 12 meses</div><div class="value big">${hidden() ? fmtPct(D.next12 / totals.valueEUR).replace('+', '') + ' da carteira' : fmtMoney(D.next12)}</div></div>
+      <div class="panel"><div class="label muted small">Recebidos nos últimos 12 meses</div><div class="value big">${money(D.last12)}</div></div>
+    </div>
+    <div class="panel">
+      <div class="legend"><span><i class="dkey ann"></i>Anunciado</span><span><i class="dkey est"></i>Estimado (pelo histórico)</span></div>
+      <div class="dcal" role="img" aria-label="Dividendos previstos por mês">${bars}</div>
+    </div>
+    ${rows ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Data</th><th>Ativo</th><th class="num hide-sm">Por ação</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+    <p class="small muted">Valores brutos, antes de impostos, convertidos ao câmbio atual. Datas de pagamento de ações dos EUA vêm da Nasdaq; nas outras bolsas usa-se a data ex-dividendo. As estimativas repetem o último dividendo na mesma época do ano.</p>`;
+}
+
+function dividendSection(sym, inst, h, q) {
+  if (inst.type === 'CRYPTO') return '';
+  const P = dividendProfile(sym);
+  const txs = store.data.transactions;
+  if (!P.events.length) {
+    const msg = P.errors?.length && !P.source ? `Não consegui obter dividendos: ${esc(P.errors.join(' · '))}` : P.source ? 'Não pagou dividendos nos últimos anos (por exemplo, um ETF de acumulação).' : (ui.histBusy || ui.busy ? 'A carregar dividendos…' : 'Ainda sem dados de dividendos. Carrega em Atualizar na Carteira (precisa do proxy).');
+    return `<h2>Dividendos</h2><p class="small muted">${msg}</p>`;
+  }
+  const next = P.upcoming[0];
+  const yld = q && P.ttm && q.ccy === P.ccy ? P.ttm / q.price : null;
+  const qty = h && !h.closed ? h.qty : 0;
+  const r = rate(P.ccy);
+  const next12 = P.upcoming.reduce((s, u) => s + u.amount, 0) * qty;
+  const past = P.events.filter((e) => e.ex < new Date().toISOString().slice(0, 10)).slice(-10).reverse();
+  const row = (e, fut) => {
+    const q0 = fut ? qty : qtyAt(txs, sym, new Date(Date.parse(e.ex) - 86400000).toISOString().slice(0, 10));
+    return `<tr><td>${fmtDate(e.ex)}</td><td>${e.pay ? fmtDate(e.pay) + (fut && !e.payKnown ? ' <span class="muted small">(prev.)</span>' : '') : '—'}</td><td class="num">${fmtPrice(e.amount, e.ccy)}</td><td class="num">${q0 > 0 && r ? money((e.amount * q0) / (rate(e.ccy, e.ex) || r)) : '—'}</td><td>${fut ? divTag(e) : ''}</td></tr>`;
+  };
+  return `<h2>Dividendos</h2>
+    <div class="cards">
+      <div class="card"><div class="label">Próximo</div><div class="value">${next ? fmtShort(next.date) : '—'}</div><div class="sub muted">${next ? `${fmtPrice(next.amount, next.ccy)}/ação ${divTag(next)}` : 'nada previsto'}</div></div>
+      <div class="card"><div class="label">Rendimento (12 meses)</div><div class="value">${yld ? fmtPct(yld).replace('+', '') : '—'}</div><div class="sub muted">${fmtPrice(P.ttm, P.ccy)}/ação por ano</div></div>
+      <div class="card"><div class="label">Frequência</div><div class="value">${FREQ[P.freq] || '—'}</div><div class="sub muted">fonte: ${esc(SOURCE_NAME(P.source))}</div></div>
+      ${qty ? `<div class="card"><div class="label">Para ti, 12 meses</div><div class="value">${money(r ? next12 / r : null)}</div><div class="sub muted">brutos, ${fmtNum(qty, 4)} ações</div></div>` : ''}
+    </div>
+    <div class="table-wrap" style="margin-top:12px"><table>
+      <thead><tr><th>Ex-dividendo</th><th>Pagamento</th><th class="num">Por ação</th><th class="num">${qty || past.length ? 'Para ti (bruto)' : ''}</th><th></th></tr></thead>
+      <tbody>${P.upcoming.map((u) => row(u, true)).join('')}${past.map((e) => row(e, false)).join('')}</tbody>
+    </table></div>`;
+}
+
 // ---------------------------------------------------------------- vistas
 
 function viewPortfolio() {
@@ -270,7 +373,7 @@ function viewPortfolio() {
   const filt = [ui.broker, ...(ui.types || []).map((t) => TYPE_FILTERS.find((x) => x[0] === t)[1])].filter(Boolean).join(' + ');
   return `<h1>Carteira${filt ? ` <span class="muted small">${esc(filt)}</span>` : ''}</h1>
     ${filterBar(brokers)}
-    ${totals.valueEUR > 0 ? `<div class="panel gauge-panel"><div class="bar" style="margin:0 0 4px"><span class="grow"></span>${periodChips('chart-period', ui.chartPeriod)}</div>${compositionGauge(S, data, holdings, totals)}</div>` : ''}
+    ${totals.valueEUR > 0 ? `<div class="panel gauge-panel"><div class="bar" style="margin:0 0 4px"><span class="grow"></span>${periodChips('chart-period', ui.chartPeriod)}</div>${compositionGauge(S, data, holdings, totals)}</div>${dividendCard(data, holdings, totals)}` : ''}
     <div class="cards">
       <div class="card"><div class="label">Valor atual</div><div class="value">${money(totals.valueEUR)}</div><div class="sub muted">${holdings.filter((h) => !h.closed).length} posições</div></div>
       <div class="card"><div class="label">Investido</div><div class="value">${money(totals.costEUR)}</div><div class="sub muted">comissões ${money(totals.feesEUR)}</div></div>
@@ -348,6 +451,7 @@ function viewAnalysis() {
       <div class="panel"><strong>Por mercado</strong>${hbars(valueLabel(byMarket))}</div>
       <div class="panel"><strong>Maiores posições</strong>${hbars(valueLabel(byAsset))}</div>
     </div>
+    ${dividendCalendar(data, holdings, totals)}
     <h2>Destaques</h2>
     <div class="grid2">
       <div><table><thead><tr><th>Maiores subidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(0, 3).map((h) => moverRow(h, h.dayPct)).join('')}</tbody></table></div>
@@ -419,6 +523,7 @@ function viewInstrument(sym) {
     </div>
     ${t.length ? `<p class="small muted">Última cotação: ${t.map((x) => `${esc(PROVIDERS[x.provider]?.name)} ${x.ok ? '✓' : '✗ ' + esc(x.error)}`).join(' → ')}</p>` : ''}
     <div class="bar"><button data-act="${inWatch ? 'unwatch' : 'watch'}" data-sym="${esc(sym)}">${inWatch ? '★ Na lista de observação' : '☆ Observar'}</button></div>
+    ${dividendSection(sym, inst, h, q)}
     ${txs.length ? `<h2>Transações</h2>${txTable(txs)}` : ''}
     <h2>Dados do ativo</h2>
     <form class="form" data-form="instrument" data-sym="${esc(sym)}">
@@ -972,7 +1077,7 @@ async function testProxy() {
   out.textContent = 'A testar…';
   const say = (ok, msg) => { out.innerHTML = `<span class="${ok ? 'up' : 'down'}">${ok ? 'OK' : 'Falhou'}</span>: ${msg}`; };
   // 1) o endereço responde como o nosso worker?
-  let base;
+  let base, ver = 0;
   try {
     base = new URL(proxy.replace('{url}', ''));
     base.search = '';
@@ -987,6 +1092,7 @@ async function testProxy() {
         : `o endereço ${esc(base.origin)} não respondeu como o proxy (HTTP ${res.status}). Confirma que copiaste o endereço do worker (termina em .workers.dev) e que colaste a versão mais recente do proxy.js. Resposta: <code>${esc(txt.slice(0, 120))}</code>`);
       return;
     }
+    ver = j.version || 0;
   } catch (e) {
     say(false, `não consegui contactar ${esc(base?.origin || proxy)} (${esc(e.message)}). Se configuraste ALLOWED_ORIGINS, confirma que é exatamente ${esc(location.origin)}.`);
     return;
@@ -998,7 +1104,7 @@ async function testProxy() {
     let d = null;
     try { d = JSON.parse(txt); } catch { /* não é JSON */ }
     const pr = d?.chart?.result?.[0]?.meta?.regularMarketPrice;
-    if (pr) say(true, `proxy a funcionar. Yahoo AAPL ${fmtPrice(pr, 'USD')}`);
+    if (pr) say(true, `proxy a funcionar. Yahoo AAPL ${fmtPrice(pr, 'USD')}${ver < 4 ? '. Nota: há uma versão nova do proxy.js (datas de pagamento de dividendos da Nasdaq). Cola-a no worker e carrega em Deploy.' : ''}`);
     else say(false, `o proxy está a funcionar, mas o Yahoo recusou o pedido (HTTP ${res.status}). As ações passam para as outras fontes. Resposta: <code>${esc(txt.slice(0, 160))}</code>`);
   } catch (e) {
     say(false, esc(e.message));

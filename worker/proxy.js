@@ -15,6 +15,7 @@ const ALLOWED_HOSTS = new Set([
   'api.coingecko.com',
   'api.frankfurter.dev',
   'api.frankfurter.app',
+  'api.nasdaq.com',
 ]);
 
 const CACHE_SECONDS = 60;
@@ -36,7 +37,7 @@ export default {
     const target = new URL(request.url).searchParams.get('url');
     // Sem ?url= responde com um "estou vivo" (também aberto diretamente no browser, sem origem).
     if (!target) {
-      return new Response(JSON.stringify({ ok: true, proxy: 'carteira', version: 3 }), { headers: { ...cors, 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ ok: true, proxy: 'carteira', version: 4 }), { headers: { ...cors, 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' } });
     }
     if (!okOrigin) return new Response('Origem não autorizada', { status: 403, headers: cors });
 
@@ -55,6 +56,8 @@ export default {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
           Accept: 'application/json,text/csv,text/plain,*/*',
           'Accept-Language': 'en-US,en;q=0.9',
+          // a API da Nasdaq só responde a pedidos que parecem vir do site deles
+          ...(new URL(u).hostname === 'api.nasdaq.com' ? { Origin: 'https://www.nasdaq.com', Referer: 'https://www.nasdaq.com/' } : {}),
         },
         cf: { cacheTtl: CACHE_SECONDS, cacheEverything: true },
       });

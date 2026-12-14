@@ -56,6 +56,17 @@ O Yahoo Finance é a fonte mais completa, mas não aceita pedidos diretos do bro
 [`worker/`](worker/) tem um proxy de ~60 linhas para o Cloudflare Workers (grátis), com lista
 fechada de anfitriões. Instruções em [`worker/README.md`](worker/README.md).
 
+## Dividendos
+
+| Fonte | O que dá | Requisitos |
+|---|---|---|
+| Nasdaq | ex-dividendo, data de pagamento e valor, incluindo os já anunciados (só EUA) | proxy (versão 4 ou mais recente do `worker/proxy.js`) |
+| EODHD | ex-dividendo, data de pagamento e valor | chave grátis |
+| Yahoo Finance | ex-dividendo e valor, todas as bolsas | proxy |
+
+Os pagamentos futuros que ainda não foram anunciados são estimados a partir do histórico
+(mesma época do ano, último valor) e aparecem marcados como "estimado". Valores brutos.
+
 ## Desenvolvimento
 
 Sem dependências nem passo de build: HTML, CSS e módulos JavaScript.
