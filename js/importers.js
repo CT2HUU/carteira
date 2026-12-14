@@ -186,13 +186,21 @@ export async function parseFile(name, buf) {
   if (/^\s*\{/.test(text)) {
     const j = JSON.parse(text);
     if (j.app !== 'carteira' || !Array.isArray(j.transactions)) throw new Error('JSON não é uma cópia de segurança desta app');
-    return { kind: 'backup', transactions: j.transactions, instruments: j.instruments || {}, settings: j.settings, skipped: [] };
+    // replaceSymbols: as transações atuais destes ativos são substituídas pelas do ficheiro (correções).
+    const replace = Array.isArray(j.replaceSymbols) ? j.replaceSymbols.map(String) : null;
+    return { kind: 'backup', transactions: j.transactions, instruments: j.instruments || {}, settings: j.settings, replace, skipped: [] };
   }
   return { kind: 'delta', ...rowsToDelta(parseCsv(text)) };
 }
 
 // Junta o resultado de uma importação aos dados existentes. Devolve contagens.
 export function mergeImport(data, imp) {
+  let removed = 0;
+  if (imp.replace?.length) {
+    const before = data.transactions.length;
+    data.transactions = data.transactions.filter((t) => !imp.replace.includes(t.symbol));
+    removed = before - data.transactions.length;
+  }
   const existing = new Set(data.transactions.map((t) => t.id));
   let added = 0, dup = 0, newInst = 0;
   for (const tx of imp.transactions) {
@@ -205,5 +213,5 @@ export function mergeImport(data, imp) {
   for (const [sym, inst] of Object.entries(imp.instruments)) {
     if (!data.instruments[sym]) { data.instruments[sym] = inst; newInst++; }
   }
-  return { added, dup, newInst, skipped: imp.skipped || [] };
+  return { added, dup, newInst, removed, skipped: imp.skipped || [] };
 }

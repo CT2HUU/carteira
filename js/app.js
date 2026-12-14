@@ -13,7 +13,7 @@ import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NA
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-14 (18)';
+export const APP_VERSION = '2026-12-14 (19)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -679,6 +679,7 @@ function viewImport() {
     </div>
     ${p ? `<div class="note">
       <strong>${esc(p.fileName)}</strong>: ${p.imp.transactions.length} transações, ${Object.keys(p.imp.instruments).length} ativos${p.imp.skipped.length ? `, ${p.imp.skipped.length} linhas ignoradas (${esc(p.imp.skipped.slice(0, 3).join('; '))}…)` : ''}.
+      ${p.imp.replace?.length ? `<p class="warn"><strong>Correção:</strong> apaga as ${store.data.transactions.filter((t) => p.imp.replace.includes(t.symbol)).length} transações atuais de ${esc(p.imp.replace.join(', '))} e põe no lugar as ${p.imp.transactions.filter((t) => p.imp.replace.includes(t.symbol)).length} deste ficheiro. As outras transações não mudam.</p>` : ''}
       <div class="bar"><button class="primary" data-act="confirm-import">Importar</button><button data-act="cancel-import">Cancelar</button></div></div>` : ''}
     <h2>Cópia de segurança</h2>
     <p class="muted small">Os dados ficam só neste browser. Guarda uma cópia de vez em quando, ou para passar para outro dispositivo.</p>
@@ -828,7 +829,7 @@ $app.addEventListener('click', async (e) => {
     }
     ui.pendingImport = null;
     store.saveData();
-    toast(`${r.added} transações importadas${r.dup ? `, ${r.dup} repetidas ignoradas` : ''}.`, 5000);
+    toast(`${r.removed ? `${r.removed} transações antigas substituídas. ` : ''}${r.added} transações importadas${r.dup ? `, ${r.dup} repetidas ignoradas` : ''}.`, 5000);
     location.hash = '#/';
     refreshAll(true);
   } else if (act === 'cancel-import') { ui.pendingImport = null; render(); }
