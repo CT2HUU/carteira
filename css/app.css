@@ -143,3 +143,20 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
 .seg button { border: 0; border-radius: 0; background: transparent; padding: 8px 18px; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on { background: var(--accent); color: #fff; }
+
+/* Meia-lua da composição */
+.gauge-panel { padding-bottom: 10px; }
+.gauge { position: relative; max-width: 420px; margin: 0 auto; user-select: none; -webkit-tap-highlight-color: transparent; }
+.gauge svg { display: block; width: 100%; height: auto; overflow: visible; }
+.gseg { cursor: pointer; stroke: var(--panel); stroke-width: 1; transition: opacity .15s; outline: none; }
+.gauge.has-sel .gseg:not(.on) { opacity: .4; }
+.gseg:focus-visible { stroke: var(--text); stroke-width: 2; }
+.gauge .gwrap { position: relative; }
+.gauge .gc { pointer-events: none; position: absolute; left: 19%; right: 19%; bottom: 0; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.gauge .gv { font-size: clamp(20px, 6.6vw, 30px); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: .5px; line-height: 1.15; }
+.gauge .glabel { font-size: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; border-top: 1px solid var(--line); padding-top: 4px; }
+.gauge .glabel.muted { border-top: 0; padding-top: 0; font-size: 12px; }
+.gauge .gsub { font-size: 13px; font-variant-numeric: tabular-nums; white-space: pre; line-height: 1.3; }
+.gauge a.glabel { pointer-events: auto; color: var(--text); text-decoration: none; }
+.gauge a.glabel:hover { text-decoration: underline; }
+.gauge .gfoot { text-align: center; color: var(--muted); font-size: 12px; margin-top: 10px; }

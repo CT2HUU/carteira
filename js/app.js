@@ -8,10 +8,11 @@ import { fmtMoney, fmtNum, fmtPrice, fmtPct, fmtDate, fmtAge, esc, uid, normaliz
 import { refreshHistory, getHistory, clearHistory } from './history.js';
 import { PERIODS, buildSeries, periodReturn, periodSlice, assetPeriodChange, assetSlice } from './series.js';
 import { chartHtml, mountCharts } from './chart.js';
+import { gaugeHtml, mountGauges } from './gauge.js';
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-12 (14)';
+export const APP_VERSION = '2026-12-14 (15)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -176,6 +177,49 @@ function perfGrid(S, totals, I24) {
   }).join('')}</div>`;
 }
 
+// Ganho da carteira num período (mesma conta da grelha de desempenho).
+function portfolioGain(S, data, totals, key) {
+  if (key === '1d') return { gain: totals.dayEUR, pct: totals.dayPct };
+  if (key === '24h') {
+    const I = portfolioSeries(null, data, totals, '24h');
+    if (!I) return { gain: null, pct: null };
+    const g = toGainPct(I); let fl = 0; for (let k = 1; k < I.flow.length; k++) fl += I.flow[k];
+    return { gain: I.value[I.value.length - 1] - I.value[0] - fl, pct: g[g.length - 1] };
+  }
+  return S ? periodReturn(S, key) : { gain: null, pct: null };
+}
+
+const arrow = (v) => (v > 0 ? '↑ ' : v < 0 ? '↓ ' : '');
+const okNum = (v) => v != null && isFinite(v);
+
+// Meia-lua com a composição da carteira (como no Parqet).
+function compositionGauge(S, data, holdings, totals) {
+  const key = ui.chartPeriod;
+  const per = PERIODS.find((p) => p.key === key);
+  const open = holdings.filter((h) => !h.closed && h.valueEUR > 0).sort((a, b) => b.valueEUR - a.valueEUR);
+  if (!open.length) return '';
+  const g = portfolioGain(S, data, totals, key);
+  const pctTxt = okNum(g.pct) ? arrow(g.pct) + fmtPct(g.pct) : '—';
+  const total = hidden()
+    ? { value: okNum(g.pct) ? fmtPct(g.pct) : '—', sub: '', label: `Ganho · ${per.label}` }
+    : { value: fmtMoney(totals.valueEUR), sub: okNum(g.gain) ? `${g.gain > 0 ? '+' : ''}${fmtMoney(g.gain)}  ${pctTxt}` : pctTxt, subCls: pnlClass(g.pct), label: per.label };
+  const items = open.map((h) => {
+    const c = assetPeriodChange(h.symbol, key, h.quote);
+    const w = h.valueEUR / totals.valueEUR;
+    return {
+      weight: w, label: h.inst.name || h.symbol, href: `#/ativo/${encodeURIComponent(h.symbol)}`,
+      value: hidden() ? fmtPct(w).replace('+', '') : fmtMoney(h.valueEUR),
+      w: hidden() ? 'da carteira' : fmtPct(w).replace('+', ''),
+      sub: okNum(c) ? `${arrow(c)}${fmtPct(c)} ${per.short}` : '', subCls: pnlClass(c),
+    };
+  });
+  const classes = new Set(open.map((h) => h.inst.type)).size;
+  return gaugeHtml({
+    total, items,
+    foot: `${classes} ${classes === 1 ? 'classe de ativos' : 'classes de ativos'} • ${open.length} ${open.length === 1 ? 'posição' : 'posições'} • EUR`,
+  });
+}
+
 // ---------------------------------------------------------------- vistas
 
 function viewPortfolio() {
@@ -226,6 +270,7 @@ function viewPortfolio() {
   const filt = [ui.broker, ...(ui.types || []).map((t) => TYPE_FILTERS.find((x) => x[0] === t)[1])].filter(Boolean).join(' + ');
   return `<h1>Carteira${filt ? ` <span class="muted small">${esc(filt)}</span>` : ''}</h1>
     ${filterBar(brokers)}
+    ${totals.valueEUR > 0 ? `<div class="panel gauge-panel"><div class="bar" style="margin:0 0 4px"><span class="grow"></span>${periodChips('chart-period', ui.chartPeriod)}</div>${compositionGauge(S, data, holdings, totals)}</div>` : ''}
     <div class="cards">
       <div class="card"><div class="label">Valor atual</div><div class="value">${money(totals.valueEUR)}</div><div class="sub muted">${holdings.filter((h) => !h.closed).length} posições</div></div>
       <div class="card"><div class="label">Investido</div><div class="value">${money(totals.costEUR)}</div><div class="sub muted">comissões ${money(totals.feesEUR)}</div></div>
@@ -594,6 +639,7 @@ function render() {
   applyTheme();
   if (page === 'nova') updateTotalHint();
   mountCharts($app);
+  mountGauges($app);
   const pb = document.getElementById('privacy');
   pb.setAttribute('aria-pressed', String(hidden()));
   pb.textContent = hidden() ? '🙈' : '👁';
