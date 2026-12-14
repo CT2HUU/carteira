@@ -13,7 +13,7 @@ import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NA
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-14 (17)';
+export const APP_VERSION = '2026-12-14 (18)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -248,6 +248,14 @@ function dividendCard(data, holdings, totals) {
   </a>`;
 }
 
+// Valor + peso na carteira (com privacidade: só a percentagem).
+function divTotal(eur, totals) {
+  const pct = totals.valueEUR > 0 ? fmtPct(eur / totals.valueEUR).replace('+', '') : '—';
+  return hidden()
+    ? `<div class="value big">${pct}</div><div class="small muted">da carteira</div>`
+    : `<div class="value big">${fmtMoney(eur)}</div><div class="small muted">corresponde a ${pct} da carteira</div>`;
+}
+
 function dividendCalendar(data, holdings, totals) {
   const D = portfolioDividends(data, holdings, rate);
   if (!D.upcoming.length && !D.received.length) {
@@ -281,8 +289,8 @@ function dividendCalendar(data, holdings, totals) {
       <td class="num">${money(u.eur)}<div class="small muted">${hidden() ? fmtPrice(u.amount, u.ccy) + '/ação' : fmtNum(u.qty, 4) + ' × ' + fmtPrice(u.amount, u.ccy)}</div></td></tr>`).join('');
   return `<h2>Dividendos</h2>
     <div class="grid2">
-      <div class="panel"><div class="label muted small">Previstos nos próximos 12 meses</div><div class="value big">${hidden() ? fmtPct(D.next12 / totals.valueEUR).replace('+', '') + ' da carteira' : fmtMoney(D.next12)}</div></div>
-      <div class="panel"><div class="label muted small">Recebidos nos últimos 12 meses</div><div class="value big">${money(D.last12)}</div></div>
+      <div class="panel"><div class="label muted small">Previstos nos próximos 12 meses</div>${divTotal(D.next12, totals)}</div>
+      <div class="panel"><div class="label muted small">Recebidos nos últimos 12 meses</div>${divTotal(D.last12, totals)}</div>
     </div>
     <div class="panel">
       <div class="legend"><span><i class="dkey ann"></i>Anunciado</span><span><i class="dkey est"></i>Estimado (pelo histórico)</span></div>
@@ -430,7 +438,7 @@ function viewAnalysis() {
   const byAsset = open.sort((a, b) => b.valueEUR - a.valueEUR).slice(0, 10).map((h) => [h.symbol, h.valueEUR, fmtPct(h.weight).replace('+', '')]);
   const movers = open.filter((h) => h.dayPct != null).sort((a, b) => b.dayPct - a.dayPct);
   const best = open.filter((h) => h.plPct != null).sort((a, b) => b.plPct - a.plPct);
-  const moverRow = (h, v) => `<tr class="click" data-go="#/ativo/${encodeURIComponent(h.symbol)}"><td class="sym">${esc(h.symbol)}<div class="name">${esc(h.inst.name)}</div></td><td class="num ${pnlClass(v)}">${fmtPct(v)}</td></tr>`;
+  const moverRow = (h, v, eur) => `<tr class="click" data-go="#/ativo/${encodeURIComponent(h.symbol)}"><td class="sym">${esc(h.symbol)}<div class="name">${esc(h.inst.name)}</div></td><td class="num ${pnlClass(v)}">${fmtPct(v)}${!hidden() && eur != null && isFinite(eur) ? `<div class="small">${eur > 0 ? '+' : ''}${fmtMoney(eur)}</div>` : ''}</td></tr>`;
   // comissões por ano e corretora
   const feesYear = new Map(), feesBroker = new Map();
   for (const t of data.transactions) {
@@ -454,10 +462,10 @@ function viewAnalysis() {
     </div>
     <h2>Destaques</h2>
     <div class="grid2 fixed2">
-      <div><table><thead><tr><th>Subidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(0, 5).map((h) => moverRow(h, h.dayPct)).join('')}</tbody></table></div>
-      <div><table><thead><tr><th>Descidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(-5).reverse().map((h) => moverRow(h, h.dayPct)).join('')}</tbody></table></div>
-      <div><table><thead><tr><th>Melhores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(0, 5).map((h) => moverRow(h, h.plPct)).join('')}</tbody></table></div>
-      <div><table><thead><tr><th>Piores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(-5).reverse().map((h) => moverRow(h, h.plPct)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Subidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(0, 5).map((h) => moverRow(h, h.dayPct, h.dayEUR)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Descidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(-5).reverse().map((h) => moverRow(h, h.dayPct, h.dayEUR)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Melhores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(0, 5).map((h) => moverRow(h, h.plPct, h.plEUR)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Piores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(-5).reverse().map((h) => moverRow(h, h.plPct, h.plEUR)).join('')}</tbody></table></div>
     </div>
     ${dividendCalendar(data, holdings, totals)}
     <h2>Comissões e atividade</h2>
