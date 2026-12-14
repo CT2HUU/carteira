@@ -13,7 +13,7 @@ import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NA
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-14 (16)';
+export const APP_VERSION = '2026-12-14 (17)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -373,7 +373,7 @@ function viewPortfolio() {
   const filt = [ui.broker, ...(ui.types || []).map((t) => TYPE_FILTERS.find((x) => x[0] === t)[1])].filter(Boolean).join(' + ');
   return `<h1>Carteira${filt ? ` <span class="muted small">${esc(filt)}</span>` : ''}</h1>
     ${filterBar(brokers)}
-    ${totals.valueEUR > 0 ? `<div class="panel gauge-panel"><div class="bar" style="margin:0 0 4px"><span class="grow"></span>${periodChips('chart-period', ui.chartPeriod)}</div>${compositionGauge(S, data, holdings, totals)}</div>${dividendCard(data, holdings, totals)}` : ''}
+    ${totals.valueEUR > 0 ? `<div class="panel gauge-panel"><div class="bar" style="margin:0 0 4px"><span class="grow"></span>${periodChips('chart-period', ui.chartPeriod)}</div>${compositionGauge(S, data, holdings, totals)}</div>` : ''}
     <div class="cards">
       <div class="card"><div class="label">Valor atual</div><div class="value">${money(totals.valueEUR)}</div><div class="sub muted">${holdings.filter((h) => !h.closed).length} posições</div></div>
       <div class="card"><div class="label">Investido</div><div class="value">${money(totals.costEUR)}</div><div class="sub muted">comissões ${money(totals.feesEUR)}</div></div>
@@ -405,7 +405,8 @@ function viewPortfolio() {
       <thead><tr><th>Ativo</th><th class="num hide-sm">Qtd</th><th class="num hide-sm">Preço</th><th class="num hide-sm">Preço médio</th><th class="num">Valor</th><th class="num">${colLabel}</th><th class="num hide-sm">Peso</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    <p class="small muted">Valores em EUR. Custo em EUR ${store.settings.costFx === 'historical' ? 'ao câmbio da data de cada compra (BCE)' : 'ao câmbio atual'}. Variação por período: ganho do período ÷ (valor no início + compras no período).${totals.realizedEUR && !hidden() ? ` Realizado: ${fmtMoney(totals.realizedEUR)}.` : ''}</p>`;
+    <p class="small muted">Valores em EUR. Custo em EUR ${store.settings.costFx === 'historical' ? 'ao câmbio da data de cada compra (BCE)' : 'ao câmbio atual'}. Variação por período: ganho do período ÷ (valor no início + compras no período).${totals.realizedEUR && !hidden() ? ` Realizado: ${fmtMoney(totals.realizedEUR)}.` : ''}</p>
+    ${totals.valueEUR > 0 ? dividendCard(data, holdings, totals) : ''}`;
 }
 
 function hbars(rows) {
@@ -451,14 +452,14 @@ function viewAnalysis() {
       <div class="panel"><strong>Por mercado</strong>${hbars(valueLabel(byMarket))}</div>
       <div class="panel"><strong>Maiores posições</strong>${hbars(valueLabel(byAsset))}</div>
     </div>
-    ${dividendCalendar(data, holdings, totals)}
     <h2>Destaques</h2>
-    <div class="grid2">
-      <div><table><thead><tr><th>Maiores subidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(0, 3).map((h) => moverRow(h, h.dayPct)).join('')}</tbody></table></div>
-      <div><table><thead><tr><th>Maiores descidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(-3).reverse().map((h) => moverRow(h, h.dayPct)).join('')}</tbody></table></div>
-      <div><table><thead><tr><th>Melhores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(0, 3).map((h) => moverRow(h, h.plPct)).join('')}</tbody></table></div>
-      <div><table><thead><tr><th>Piores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(-3).reverse().map((h) => moverRow(h, h.plPct)).join('')}</tbody></table></div>
+    <div class="grid2 fixed2">
+      <div><table><thead><tr><th>Subidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(0, 5).map((h) => moverRow(h, h.dayPct)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Descidas hoje</th><th class="num">Hoje</th></tr></thead><tbody>${movers.slice(-5).reverse().map((h) => moverRow(h, h.dayPct)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Melhores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(0, 5).map((h) => moverRow(h, h.plPct)).join('')}</tbody></table></div>
+      <div><table><thead><tr><th>Piores posições</th><th class="num">G/P</th></tr></thead><tbody>${best.slice(-5).reverse().map((h) => moverRow(h, h.plPct)).join('')}</tbody></table></div>
     </div>
+    ${dividendCalendar(data, holdings, totals)}
     <h2>Comissões e atividade</h2>
     <div class="grid2">
       <div class="panel"><strong>Comissões por ano</strong>${hbars([...feesYear].sort().map(([y, v]) => [y, v, money(v)]))}</div>

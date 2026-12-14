@@ -182,3 +182,11 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
 .dkey { display: inline-block; width: 12px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 .dkey.ann { background: var(--series-1); }
 .dkey.est { border: 1.5px dashed var(--series-1); background: color-mix(in srgb, var(--series-1) 25%, transparent); }
+.grid2.fixed2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fixed2 td .name { max-width: 100%; }
+.panel.divcard { margin-top: 12px; }
+.fixed2 table { table-layout: fixed; }
+.fixed2 th.num, .fixed2 td.num { width: 96px; }
+.fixed2 td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fixed2 td.num { overflow: visible; text-overflow: clip; }
+@media (max-width: 600px) { .fixed2 th.num, .fixed2 td.num { width: 70px; padding-left: 2px; } .fixed2 td, .fixed2 th { padding-left: 6px; padding-right: 6px; } .fixed2 td.num { font-size: 12.5px; } }
