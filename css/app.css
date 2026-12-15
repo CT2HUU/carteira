@@ -190,3 +190,4 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
 .fixed2 td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fixed2 td.num { overflow: visible; text-overflow: clip; }
 @media (max-width: 600px) { .fixed2 th.num, .fixed2 td.num { width: 84px; padding-left: 2px; } .fixed2 td, .fixed2 th { padding-left: 6px; padding-right: 6px; } .fixed2 td.num { font-size: 12.5px; } .fixed2 td.num .small { font-size: 11.5px; } }
+.nowrap { white-space: nowrap; }

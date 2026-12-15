@@ -13,7 +13,7 @@ import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NA
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-14 (19)';
+export const APP_VERSION = '2026-12-15 (20)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -550,16 +550,16 @@ function viewInstrument(sym) {
 function txTable(txs) {
   if (!txs.length) return '<p class="muted">Sem transações.</p>';
   return `<div class="table-wrap"><table>
-    <thead><tr><th>Data</th><th>Ativo</th><th>Tipo</th><th class="num">Qtd</th><th class="num hide-sm">Preço</th><th class="num">Total</th><th class="num hide-sm">Comissão</th><th></th></tr></thead>
+    <thead><tr><th>Data</th><th>Ativo</th><th class="hide-sm">Tipo</th><th class="num">Qtd</th><th class="num hide-sm">Preço</th><th class="num">Total</th><th class="num hide-sm">Comissão</th><th></th></tr></thead>
     <tbody>${txs.map((t) => `<tr>
       <td>${fmtDate(t.date)}</td>
-      <td><a href="#/ativo/${encodeURIComponent(t.symbol)}" class="sym">${esc(t.symbol)}</a>${t.broker ? `<div class="name">${esc(t.broker)}</div>` : ''}</td>
-      <td>${t.type === 'BUY' ? 'Compra' : '<span class="down">Venda</span>'}</td>
+      <td><a href="#/ativo/${encodeURIComponent(t.symbol)}" class="sym">${esc(t.symbol)}</a>${t.type === 'SELL' ? ' <span class="down small only-sm">venda</span>' : ''}${t.broker ? `<div class="name">${esc(t.broker)}</div>` : ''}</td>
+      <td class="hide-sm">${t.type === 'BUY' ? 'Compra' : '<span class="down">Venda</span>'}</td>
       <td class="num">${qtyFmt(t.qty)}</td>
       <td class="num hide-sm">${fmtPrice(t.total / t.qty, t.ccy)}</td>
       <td class="num">${money(t.total, t.ccy)}</td>
       <td class="num hide-sm">${t.fee ? fmtMoney(t.fee, t.feeCcy || t.ccy) : ''}</td>
-      <td class="num"><a class="btn icon" href="#/nova/${encodeURIComponent(t.id)}" title="Editar">✎</a> <button class="icon danger" data-act="deltx" data-id="${esc(t.id)}" title="Apagar">✕</button></td>
+      <td class="num nowrap"><a class="btn icon" href="#/nova/${encodeURIComponent(t.id)}" title="Editar">✎</a> <button class="icon danger" data-act="deltx" data-id="${esc(t.id)}" title="Apagar">✕</button></td>
     </tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -622,7 +622,7 @@ function viewTxForm(id) {
       <label>Corretora<input name="broker" value="${esc(tx?.broker || '')}" placeholder="ex.: Saxo"></label>
       <label class="full">Notas<input name="notes" value="${esc(tx?.notes || '')}"></label>
       <div class="full" data-total style="font-weight:600"></div>
-      <div class="full"><button class="primary">Guardar</button></div>
+      <div class="full bar" style="margin:0"><button class="primary">Guardar</button>${tx?.id && store.data.transactions.some((t) => t.id === tx.id) ? `<span class="grow"></span><button type="button" class="danger" data-act="deltx" data-id="${esc(tx.id)}" data-back="1">🗑 Apagar transação</button>` : ''}</div>
     </form>`;
 }
 
@@ -819,6 +819,8 @@ $app.addEventListener('click', async (e) => {
     if (!confirm('Apagar esta transação?')) return;
     store.data.transactions = store.data.transactions.filter((t) => t.id !== el.dataset.id);
     store.saveData();
+    toast('Transação apagada.');
+    if (el.dataset.back) location.hash = '#/transacoes';
   } else if (act === 'confirm-import') {
     const r = mergeImport(store.data, ui.pendingImport.imp);
     if (ui.pendingImport.imp.settings && ui.pendingImport.kind === 'backup') {
