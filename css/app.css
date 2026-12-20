@@ -191,3 +191,14 @@ td .name { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hid
 .fixed2 td.num { overflow: visible; text-overflow: clip; }
 @media (max-width: 600px) { .fixed2 th.num, .fixed2 td.num { width: 84px; padding-left: 2px; } .fixed2 td, .fixed2 th { padding-left: 6px; padding-right: 6px; } .fixed2 td.num { font-size: 12.5px; } .fixed2 td.num .small { font-size: 11.5px; } }
 .nowrap { white-space: nowrap; }
+
+/* Transações nos gráficos */
+.chart circle.ev { stroke: var(--panel); stroke-width: 2; cursor: pointer; pointer-events: none; }
+.chart circle.ev.buy { fill: var(--series-1); }
+.chart circle.ev.sell { fill: var(--panel); stroke: var(--series-1); stroke-width: 2.5; }
+.chart circle.ev.mixed { fill: var(--series-1); stroke: var(--text); stroke-width: 1.5; }
+.chart circle.ev.on { r: 7; }
+.evkey { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; background: var(--series-1); }
+.evkey.sell { background: transparent; border: 2px solid var(--series-1); width: 5px; height: 5px; }
+.evkey.mixed { box-shadow: 0 0 0 1.5px var(--text); }
+.tip .evrow { margin-top: 3px; white-space: nowrap; }

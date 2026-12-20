@@ -11,8 +11,11 @@ const NS = 'http://www.w3.org/2000/svg';
 export function chartHtml(spec, height = 240) {
   const id = 'ch' + ++seq;
   charts.set(id, spec);
-  const legend = spec.series.length > 1
-    ? `<div class="legend">${spec.series.map((s) => `<span><i class="key ${s.role}${spec.signed && s.role === 'main' ? ' signed' : ''}"></i>${s.name}</span>`).join('')}</div>`
+  const evKeys = spec.events?.length
+    ? [...new Set(spec.events.map((e) => e.kind))].map((k) => `<span><i class="evkey ${k}"></i>${k === 'sell' ? 'Venda' : k === 'mixed' ? 'Compra e venda' : 'Compra'}</span>`).join('')
+    : '';
+  const legend = spec.series.length > 1 || evKeys
+    ? `<div class="legend">${spec.series.length > 1 ? spec.series.map((s) => `<span><i class="key ${s.role}${spec.signed && s.role === 'main' ? ' signed' : ''}"></i>${s.name}</span>`).join('') : ''}${evKeys}</div>`
     : '';
   return `${legend}<div class="chart" data-chart="${id}" style="height:${height}px"></div>`;
 }
@@ -155,6 +158,10 @@ function draw(host, spec) {
     }
   }
 
+  // transações no período: um marcador por dia/ponto, sobre a linha principal
+  const evs = (spec.events || []).filter((e) => e.i >= 0 && e.i < n && main.values[e.i] != null);
+  const evMarks = evs.map((e) => el('circle', { cx: x(e.i), cy: y(main.values[e.i]), r: 5, class: 'ev ' + e.kind }, svg));
+
   // interação: linha vertical + tooltip
   const cross = el('line', { y1: m.t - 6, y2: H - m.b, class: 'cross', visibility: 'hidden' }, svg);
   const dots = spec.series.map((s) => el('circle', { r: 4, class: 'dot ' + s.role, visibility: 'hidden' }, svg));
@@ -165,7 +172,12 @@ function draw(host, spec) {
   const show = (evt) => {
     const r = svg.getBoundingClientRect();
     const px = evt.clientX - r.left;
-    const i = Math.max(0, Math.min(n - 1, Math.round(((px - m.l) / (W - m.l - m.r)) * (n - 1))));
+    let i = Math.max(0, Math.min(n - 1, Math.round(((px - m.l) / (W - m.l - m.r)) * (n - 1))));
+    // perto de um marcador de transação: agarra-se a ele
+    let ev = null, best = evt.pointerType === 'touch' ? 16 : 10;
+    for (const e of evs) { const d = Math.abs(x(e.i) - px); if (d <= best) { best = d; ev = e; } }
+    if (ev) i = ev.i;
+    evMarks.forEach((c, k) => c.classList.toggle('on', evs[k] === ev));
     const cx = x(i);
     cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
     spec.series.forEach((s, k) => {
@@ -195,12 +207,22 @@ function draw(host, spec) {
       row.append(val, nm);
       tip.appendChild(row);
     }
+    if (ev) {
+      for (const line of ev.lines) {
+        const row = document.createElement('div');
+        row.className = 'evrow';
+        const key = document.createElement('i'); key.className = 'evkey ' + line.kind;
+        const t = document.createElement('span'); t.textContent = line.text;
+        row.append(key, t);
+        tip.appendChild(row);
+      }
+    }
     tip.style.display = 'block';
     const tw = tip.offsetWidth;
     tip.style.left = Math.min(W - tw - 4, Math.max(4, cx + (cx > W / 2 ? -tw - 12 : 12))) + 'px';
     tip.style.top = '4px';
   };
-  const hide = () => { cross.setAttribute('visibility', 'hidden'); dots.forEach((d) => d.setAttribute('visibility', 'hidden')); tip.style.display = 'none'; };
+  const hide = () => { evMarks.forEach((c) => c.classList.remove('on')); cross.setAttribute('visibility', 'hidden'); dots.forEach((d) => d.setAttribute('visibility', 'hidden')); tip.style.display = 'none'; };
   overlay.addEventListener('pointermove', show);
   overlay.addEventListener('pointerdown', show);
   overlay.addEventListener('pointerleave', hide);

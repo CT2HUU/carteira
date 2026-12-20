@@ -13,7 +13,7 @@ import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NA
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-15 (20)';
+export const APP_VERSION = '2026-12-20 (21)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -128,6 +128,37 @@ const fmtWeekday = (t) => new Date(t).toLocaleDateString('pt-PT', { weekday: 'sh
 const fmtDayMonth = (t) => new Date(t).toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' });
 const intraAxis = (key) => ({ fmtX: key === '24h' ? fmtTime : key === 'wtd' ? fmtWeekday : fmtDayMonth, fmtTip: fmtDateTime });
 
+// Transações dentro do período do gráfico -> marcadores (um por ponto do eixo X).
+// days: datas 'YYYY-MM-DD' (diário) ou instantes em ms (intradiário).
+function txEvents(days, txs, { showSym = false } = {}) {
+  if (!days?.length || !txs.length) return [];
+  const intra = typeof days[0] === 'number';
+  const key = (t) => (intra ? Date.parse(t.date) : t.date.slice(0, 10));
+  const first = days[0], last = days[days.length - 1];
+  const byI = new Map();
+  for (const t of txs) {
+    const k = key(t);
+    // a transação tem de estar dentro do período visível
+    if (k < first || (intra ? k > Date.now() : k > last)) continue;
+    let i = days.findIndex((d) => d >= k);
+    if (i < 0) i = days.length - 1;
+    if (!byI.has(i)) byI.set(i, []);
+    byI.get(i).push(t);
+  }
+  return [...byI].map(([i, list]) => {
+    const kinds = new Set(list.map((t) => (t.type === 'SELL' ? 'sell' : 'buy')));
+    return {
+      i, kind: kinds.size > 1 ? 'mixed' : [...kinds][0],
+      lines: list.sort((a, b) => a.date.localeCompare(b.date)).map((t) => ({
+        kind: t.type === 'SELL' ? 'sell' : 'buy',
+        text: `${t.type === 'SELL' ? 'Venda' : 'Compra'} ${fmtDate(t.date)}` + (hidden()
+          ? (showSym ? `: ${t.symbol}` : '')
+          : `: ${fmtNum(t.qty, 8)}${showSym ? ' ' + t.symbol : ''} @ ${fmtPrice(t.total / t.qty, t.ccy)}`),
+      })),
+    };
+  });
+}
+
 // Série do gráfico da carteira: intradiária (24h, semana, mês) quando há dados, senão diária.
 function portfolioSeries(S, data, totals, key) {
   if (INTRA[key]) {
@@ -158,7 +189,7 @@ function portfolioChart(S, data, totals) {
       fmt: (v) => fmtMoney(v, 'EUR', 0), fmtAxis: (v) => compactEur(v),
       gainPct: (i) => (sl.invested[i] > 0 ? sl.value[i] / sl.invested[i] - 1 : null), fmtGain, gainLabel: 'valorização',
     };
-  return chartHtml({ days: sl.days, signed: true, title: 'Valor da carteira', ...x, ...spec });
+  return chartHtml({ days: sl.days, signed: true, title: 'Valor da carteira', events: txEvents(sl.days, data.transactions, { showSym: true }), ...x, ...spec });
 }
 
 function compactEur(v) {
@@ -526,7 +557,7 @@ function viewInstrument(sym) {
     </div>
     <div class="panel">
       <div class="bar" style="margin:0 0 8px"><strong>Preço</strong><span class="grow"></span>${periodChips('asset-period', ui.assetPeriod)}</div>
-      ${sl ? chartHtml({ days: sl.days, signed: true, baseline: sl.value[0], series: [{ name: 'Preço', values: sl.value, role: 'main' }], fmt: (v) => fmtPrice(v, sl.ccy), gainPct: (i) => sl.value[i] / sl.value[0] - 1, fmtGain: fmtPct, gainLabel: 'no período', title: 'Preço de ' + sym, ...(si ? intraAxis(ui.assetPeriod) : {}) }) : `<p class="small muted">${ui.histBusy ? 'A carregar histórico…' : 'Sem histórico disponível' + (hist?.errors?.length ? ': ' + esc(hist.errors.join(' · ')) : '.')}</p>`}
+      ${sl ? chartHtml({ days: sl.days, signed: true, baseline: sl.value[0], series: [{ name: 'Preço', values: sl.value, role: 'main' }], fmt: (v) => fmtPrice(v, sl.ccy), gainPct: (i) => sl.value[i] / sl.value[0] - 1, fmtGain: fmtPct, gainLabel: 'no período', title: 'Preço de ' + sym, events: txEvents(sl.days, txs), ...(si ? intraAxis(ui.assetPeriod) : {}) }) : `<p class="small muted">${ui.histBusy ? 'A carregar histórico…' : 'Sem histórico disponível' + (hist?.errors?.length ? ': ' + esc(hist.errors.join(' · ')) : '.')}</p>`}
       <div class="perf">${PERIODS.map((p) => { const c = assetPeriodChange(sym, p.key, q); return `<div><div class="label">${p.label}</div><div class="v ${pnlClass(c)}">${fmtPct(c)}</div></div>`; }).join('')}</div>
       ${hist?.source ? `<p class="small muted">Histórico: ${esc(PROVIDERS[hist.source]?.name || hist.source)}, desde ${fmtDate(hist.dates[0])}${hist.partial ? ' (parcial)' : ''}.</p>` : ''}
     </div>
