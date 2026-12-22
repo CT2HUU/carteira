@@ -13,7 +13,7 @@ import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NA
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-20 (21)';
+export const APP_VERSION = '2026-12-22 (22)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -367,7 +367,10 @@ function dividendSection(sym, inst, h, q) {
 function viewPortfolio() {
   if (!store.data.transactions.length) {
     return `<h1>Carteira</h1>
-      <div class="note">Ainda não há transações. <a href="#/definicoes/importar">Importa a exportação do Delta</a> (CSV ou XLSX) ou uma cópia de segurança, ou <a href="#/nova">adiciona uma transação</a>.</div>`;
+      <div class="note">Ainda não há transações. <a href="#/definicoes/importar">Importa a exportação do Delta</a> (CSV ou XLSX) ou uma cópia de segurança, ou <a href="#/nova">adiciona uma transação</a>.</div>
+      <div class="panel"><strong>Só queres experimentar?</strong>
+        <p class="small muted">Carrega uma carteira de demonstração (cerca de 33 000 €, com ações, ETFs e cripto) para veres como a app funciona. Podes apagá-la depois em Definições.</p>
+        <button class="primary" data-act="load-demo">Carregar carteira de demonstração</button></div>`;
   }
   const data = viewData();
   const { holdings, totals } = computePortfolio(data, { quotes: store.cache.quotes, rate, costFx: store.settings.costFx });
@@ -410,7 +413,7 @@ function viewPortfolio() {
   const colLabel = ui.col === 'total' ? 'G/P' : `Var. ${PERIODS.find((p) => p.key === ui.col).short}`;
 
   const filt = [ui.broker, ...(ui.types || []).map((t) => TYPE_FILTERS.find((x) => x[0] === t)[1])].filter(Boolean).join(' + ');
-  return `<h1>Carteira${filt ? ` <span class="muted small">${esc(filt)}</span>` : ''}</h1>
+  return `<h1>Carteira${filt ? ` <span class="muted small">${esc(filt)}</span>` : ''}${store.data.demo ? ' <span class="badge" title="Carteira fictícia. Apaga-a em Definições → Geral → Apagar tudo.">demonstração</span>' : ''}</h1>
     ${filterBar(brokers)}
     ${totals.valueEUR > 0 ? `<div class="panel gauge-panel"><div class="bar" style="margin:0 0 4px"><span class="grow"></span>${periodChips('chart-period', ui.chartPeriod)}</div>${compositionGauge(S, data, holdings, totals)}</div>` : ''}
     <div class="cards">
@@ -692,6 +695,23 @@ function viewGeneral() {
     <p class="small muted">Versão da app: ${APP_VERSION}</p>`;
 }
 
+async function loadDemo() {
+  if (store.data.transactions.length) { toast('Já tens transações. Abre a app numa janela privada para experimentar a demonstração.', 5000); return; }
+  try {
+    const res = await fetch('demo/carteira-demo.json', { cache: 'no-cache' });
+    const imp = await parseFile('carteira-demo.json', await res.arrayBuffer());
+    const r = mergeImport(store.data, imp);
+    store.data.demo = true;
+    store.settings.hideValues = false;
+    store.settings.hideOnOpen = 'last';
+    store.saveSettings();
+    store.saveData();
+    toast(`Carteira de demonstração carregada (${r.added} transações).`, 4000);
+    location.hash = '#/';
+    refreshAll(true);
+  } catch (e) { toast('Não consegui carregar a demonstração: ' + e.message); }
+}
+
 function viewImport() {
   const p = ui.pendingImport;
   return `${settingsTabs('importar')}
@@ -712,6 +732,9 @@ function viewImport() {
       <strong>${esc(p.fileName)}</strong>: ${p.imp.transactions.length} transações, ${Object.keys(p.imp.instruments).length} ativos${p.imp.skipped.length ? `, ${p.imp.skipped.length} linhas ignoradas (${esc(p.imp.skipped.slice(0, 3).join('; '))}…)` : ''}.
       ${p.imp.replace?.length ? `<p class="warn"><strong>Correção:</strong> apaga as ${store.data.transactions.filter((t) => p.imp.replace.includes(t.symbol)).length} transações atuais de ${esc(p.imp.replace.join(', '))} e põe no lugar as ${p.imp.transactions.filter((t) => p.imp.replace.includes(t.symbol)).length} deste ficheiro. As outras transações não mudam.</p>` : ''}
       <div class="bar"><button class="primary" data-act="confirm-import">Importar</button><button data-act="cancel-import">Cancelar</button></div></div>` : ''}
+    <h2>Carteira de demonstração</h2>
+    <p class="muted small">Uma carteira fictícia de cerca de 33 000 € (ações, ETFs e cripto) para experimentar a app. ${store.data.transactions.length ? 'Como já tens transações, carregá-la aqui ia misturá-la com as tuas: abre a app numa janela privada para a experimentar à parte.' : ''}</p>
+    <div class="bar"><button data-act="load-demo" ${store.data.transactions.length ? 'disabled' : ''}>Carregar demonstração</button><a class="btn" href="demo/carteira-demo.json" download="carteira-demo.json">Descarregar ficheiro</a></div>
     <h2>Cópia de segurança</h2>
     <p class="muted small">Os dados ficam só neste browser. Guarda uma cópia de vez em quando, ou para passar para outro dispositivo.</p>
     <div class="bar">
@@ -866,6 +889,7 @@ $app.addEventListener('click', async (e) => {
     location.hash = '#/';
     refreshAll(true);
   } else if (act === 'cancel-import') { ui.pendingImport = null; render(); }
+  else if (act === 'load-demo') loadDemo();
   else if (act === 'cancel-draft') { ui.draft = null; location.hash = '#/definicoes/importar'; }
   else if (act === 'export') {
     const withKeys = $app.querySelector('[data-act=export-keys]')?.checked;

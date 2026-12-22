@@ -56,6 +56,12 @@ O Yahoo Finance é a fonte mais completa, mas não aceita pedidos diretos do bro
 [`worker/`](worker/) tem um proxy de ~60 linhas para o Cloudflare Workers (grátis), com lista
 fechada de anfitriões. Instruções em [`worker/README.md`](worker/README.md).
 
+## Carteira de demonstração
+
+`demo/carteira-demo.json` é uma carteira fictícia de cerca de 33 000 € (a 22/12/2026) para quem quer
+experimentar a app. Carrega-se com um toque no ecrã inicial (se a app estiver vazia) ou em
+Definições → Importar, onde também se pode descarregar o ficheiro.
+
 ## Dividendos
 
 | Fonte | O que dá | Requisitos |
