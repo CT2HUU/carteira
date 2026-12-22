@@ -188,7 +188,7 @@ export async function parseFile(name, buf) {
     if (j.app !== 'carteira' || !Array.isArray(j.transactions)) throw new Error('JSON não é uma cópia de segurança desta app');
     // replaceSymbols: as transações atuais destes ativos são substituídas pelas do ficheiro (correções).
     const replace = Array.isArray(j.replaceSymbols) ? j.replaceSymbols.map(String) : null;
-    return { kind: 'backup', transactions: j.transactions, instruments: j.instruments || {}, settings: j.settings, replace, skipped: [] };
+    return { kind: 'backup', transactions: j.transactions, instruments: j.instruments || {}, settings: j.settings, replace, snapshot: j.snapshot || null, demo: !!j.demo, skipped: [] };
   }
   return { kind: 'delta', ...rowsToDelta(parseCsv(text)) };
 }

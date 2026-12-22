@@ -5,7 +5,7 @@ import { computePortfolio, neededCurrencies, openInstruments } from './portfolio
 import { parseFile, mergeImport, txKey } from './importers.js';
 import { MARKETS, marketFromSymbol, marketOf, baseTicker } from './markets.js';
 import { fmtMoney, fmtNum, fmtPrice, fmtPct, fmtDate, fmtAge, esc, uid, normalizeProxy } from './util.js';
-import { refreshHistory, getHistory, clearHistory } from './history.js';
+import { refreshHistory, getHistory, clearHistory, seedHistory } from './history.js';
 import { PERIODS, buildSeries, periodReturn, periodSlice, assetPeriodChange, assetSlice } from './series.js';
 import { chartHtml, mountCharts } from './chart.js';
 import { gaugeHtml, mountGauges } from './gauge.js';
@@ -13,7 +13,7 @@ import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NA
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-22 (22)';
+export const APP_VERSION = '2026-12-22 (23)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -695,12 +695,30 @@ function viewGeneral() {
     <p class="small muted">Versão da app: ${APP_VERSION}</p>`;
 }
 
+// Cotações, câmbios e histórico guardados no ficheiro da demonstração: a carteira aparece
+// completa mesmo sem proxy. As fontes ao vivo substituem-nos quando responderem.
+function seedSnapshot(snap) {
+  if (!snap) return;
+  const label = `Preço de ${fmtDate(snap.date)}`;
+  for (const [sym, q] of Object.entries(snap.quotes || {})) {
+    if (!store.cache.quotes[sym]) store.cache.quotes[sym] = { price: q.price, prev: q.prev || null, ccy: q.ccy, time: q.time, source: label, fetchedAt: q.time };
+  }
+  if (snap.fx) {
+    const cur = store.cache.fx || { rates: {}, sources: {}, fetchedAt: 0 };
+    for (const [c, r] of Object.entries(snap.fx)) if (!cur.rates[c]) { cur.rates[c] = r; cur.sources[c] = label; }
+    store.cache.fx = cur;
+  }
+  for (const [sym, h] of Object.entries(snap.history || {})) seedHistory(sym, h);
+  store.saveCache();
+}
+
 async function loadDemo() {
   if (store.data.transactions.length) { toast('Já tens transações. Abre a app numa janela privada para experimentar a demonstração.', 5000); return; }
   try {
     const res = await fetch('demo/carteira-demo.json', { cache: 'no-cache' });
     const imp = await parseFile('carteira-demo.json', await res.arrayBuffer());
     const r = mergeImport(store.data, imp);
+    seedSnapshot(imp.snapshot);
     store.data.demo = true;
     store.settings.hideValues = false;
     store.settings.hideOnOpen = 'last';
@@ -877,6 +895,8 @@ $app.addEventListener('click', async (e) => {
     if (el.dataset.back) location.hash = '#/transacoes';
   } else if (act === 'confirm-import') {
     const r = mergeImport(store.data, ui.pendingImport.imp);
+    seedSnapshot(ui.pendingImport.imp.snapshot);
+    if (ui.pendingImport.imp.demo) store.data.demo = true;
     if (ui.pendingImport.imp.settings && ui.pendingImport.kind === 'backup') {
       const keys = { ...s.keys, ...(ui.pendingImport.imp.settings.keys || {}) };
       Object.assign(s, ui.pendingImport.imp.settings, { keys });

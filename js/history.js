@@ -29,6 +29,13 @@ function saveHistory(symbol, h) {
   try { ls?.setItem(PREFIX + symbol, JSON.stringify(h)); } catch { /* armazenamento cheio */ }
 }
 
+// Histórico guardado num ficheiro (ex.: demonstração). Só preenche o que ainda não existe.
+export function seedHistory(symbol, h) {
+  const cur = getHistory(symbol);
+  if (cur?.dates?.length) return;
+  saveHistory(symbol, { ...h, source: h.source || 'demo', from: '1990-01-01', fetchedAt: Date.now(), partial: false });
+}
+
 export function clearHistory() {
   if (!ls) return;
   for (let i = ls.length - 1; i >= 0; i--) { const k = ls.key(i); if (k?.startsWith(PREFIX)) ls.removeItem(k); }
