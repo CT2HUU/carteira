@@ -4,3 +4,4 @@
 carteira-*.json
 node_modules/
 .wrangler/
+!demo/carteira-demo.json

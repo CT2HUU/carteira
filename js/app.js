@@ -13,7 +13,7 @@ import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NA
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-22 (23)';
+export const APP_VERSION = '2026-12-22 (24)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
@@ -716,6 +716,7 @@ async function loadDemo() {
   if (store.data.transactions.length) { toast('Já tens transações. Abre a app numa janela privada para experimentar a demonstração.', 5000); return; }
   try {
     const res = await fetch('demo/carteira-demo.json', { cache: 'no-cache' });
+    if (!res.ok || !/json/.test(res.headers.get('content-type') || '')) throw new Error(`o ficheiro da demonstração não está disponível (HTTP ${res.status})`);
     const imp = await parseFile('carteira-demo.json', await res.arrayBuffer());
     const r = mergeImport(store.data, imp);
     seedSnapshot(imp.snapshot);
