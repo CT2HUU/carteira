@@ -180,8 +180,19 @@ export async function ensureFxHistory(ccys, fromDate) {
   } catch (e) { markFail(p.id, e); }
 }
 
-// Unidades de `ccy` por 1 EUR, numa data (YYYY-MM-DD) ou atual.
+// Unidades de `ccy` por 1 unidade da moeda da carteira (EUR por omissão), numa data ou atual.
+// Todos os cálculos passam por aqui, por isso mudar a moeda da carteira muda tudo de uma vez.
 export function rate(ccy, date) {
+  const base = store.settings.baseCcy || 'EUR';
+  if (!ccy || ccy === base) return 1;
+  const rc = rateEur(ccy, date);
+  if (base === 'EUR') return rc;
+  const rb = rateEur(base, date);
+  return rc && rb ? rc / rb : null;
+}
+
+// Unidades de `ccy` por 1 EUR (as fontes de câmbios dão tudo em base EUR).
+function rateEur(ccy, date) {
   if (!ccy || ccy === 'EUR') return 1;
   if (date) {
     const h = store.cache.fxHist;

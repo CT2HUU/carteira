@@ -19,7 +19,8 @@ const defaultSettings = () => ({
   order: structuredClone(DEFAULT_ORDER),
   disabled: {},            // { providerId: true }
   refreshMin: 5,           // atualização automática (minutos)
-  costFx: 'historical',    // custo em EUR com câmbio da data da compra ('historical') ou atual ('current')
+  costFx: 'historical',    // custo com câmbio da data da compra ('historical') ou atual ('current')
+  baseCcy: 'EUR',          // moeda em que a carteira é apresentada
 });
 
 export const store = {

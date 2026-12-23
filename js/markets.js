@@ -102,3 +102,26 @@ export function stockSymbol(inst, provider) {
     default: return null;
   }
 }
+
+// Códigos de bolsa usados por corretoras e sites (Saxo "VWRP:xlon", Google "LON:VWRP", MIC, Bloomberg).
+const EXCH_CODES = {
+  L: ['LON', 'LSE', 'XLON', 'LN'], DE: ['ETR', 'XETR', 'XETRA', 'GY'], F: ['FRA', 'XFRA', 'GF'],
+  AS: ['AMS', 'XAMS', 'EAM', 'NA'], PA: ['EPA', 'XPAR', 'PAR', 'FP'], LS: ['ELI', 'XLIS', 'LIS', 'PL'],
+  BR: ['EBR', 'XBRU', 'BB'], MI: ['BIT', 'XMIL', 'MIL', 'IM'], MC: ['BME', 'XMAD', 'MCE', 'SM'],
+  SW: ['SWX', 'XSWX', 'VTX', 'EBS', 'SIX', 'SW'],
+  US: ['NASDAQ', 'NYSE', 'XNAS', 'XNYS', 'ARCA', 'ARCX', 'NYSEARCA', 'BATS', 'AMEX', 'NYSEAMERICAN', 'US'],
+};
+const CODE_TO_MARKET = Object.fromEntries(Object.entries(EXCH_CODES).flatMap(([m, cs]) => cs.map((c) => [c, m])));
+
+// "VWRP:LON", "LON:VWRP", "VWRP:xlon" -> { symbol: 'VWRP.L', market: 'L' }. null se não for esse formato.
+export function parseExchangeSymbol(input) {
+  const m = /^\s*([A-Za-z0-9.\-]+)\s*:\s*([A-Za-z0-9.\-]+)\s*$/.exec(input || '');
+  if (!m) return null;
+  let [a, b] = [m[1].toUpperCase(), m[2].toUpperCase()];
+  let market = CODE_TO_MARKET[b];
+  let ticker = a;
+  if (!market && CODE_TO_MARKET[a]) { market = CODE_TO_MARKET[a]; ticker = b; }
+  if (!market) return null;
+  ticker = ticker.replace(/\.[A-Z]{1,2}$/, '');
+  return { symbol: ticker + (MARKETS[market].suffix || ''), market };
+}

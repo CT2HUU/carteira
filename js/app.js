@@ -3,8 +3,8 @@ import { PROVIDERS } from './providers.js';
 import { refreshQuotes, refreshFx, ensureFxHistory, rate, trail, unavailableReason, makeGet, proxiedUrl, preferredSource } from './quotes.js';
 import { computePortfolio, neededCurrencies, openInstruments } from './portfolio.js';
 import { parseFile, mergeImport, txKey } from './importers.js';
-import { MARKETS, marketFromSymbol, marketOf, baseTicker } from './markets.js';
-import { fmtMoney, fmtNum, fmtPrice, fmtPct, fmtDate, fmtAge, esc, uid, normalizeProxy } from './util.js';
+import { MARKETS, marketFromSymbol, marketOf, baseTicker, parseExchangeSymbol } from './markets.js';
+import { fmtMoney, fmtNum, fmtPrice, fmtPct, fmtDate, fmtAge, esc, uid, normalizeProxy, setBaseCcy, baseCcy, ccySymbol } from './util.js';
 import { refreshHistory, getHistory, clearHistory, seedHistory } from './history.js';
 import { PERIODS, buildSeries, periodReturn, periodSlice, assetPeriodChange, assetSlice } from './series.js';
 import { chartHtml, mountCharts } from './chart.js';
@@ -13,13 +13,14 @@ import { refreshDividends, dividendProfile, portfolioDividends, qtyAt, SOURCE_NA
 import { ocrImage, parseReceipt } from './receipt.js';
 import { refreshIntraday, intradayPortfolio, assetIntraday, toGainPct, INTRA } from './intraday.js';
 
-export const APP_VERSION = '2026-12-22 (24)';
+export const APP_VERSION = '2026-12-23 (25)';
 const $app = document.getElementById('app');
 const ui = {
   busy: false, lastRefresh: 0, showClosed: false, sort: 'value', pendingImport: null, filter: '',
   chartPeriod: '1y', assetPeriod: '1y', col: 'total', broker: '', histBusy: false,
 };
 
+const BASE_CCYS = [['EUR', 'Euro'], ['GBP', 'Libra esterlina'], ['USD', 'Dólar americano'], ['CHF', 'Franco suíço'], ['BRL', 'Real brasileiro'], ['CAD', 'Dólar canadiano'], ['AUD', 'Dólar australiano'], ['JPY', 'Iene'], ['SEK', 'Coroa sueca'], ['NOK', 'Coroa norueguesa'], ['DKK', 'Coroa dinamarquesa'], ['PLN', 'Zlóti']];
 const KIND_LABEL = { stock: 'Ações e ETFs', crypto: 'Cripto', fx: 'Câmbios (base EUR)' };
 const TYPE_LABEL = { STOCK: 'Ação', FUND: 'ETF/Fundo', CRYPTO: 'Cripto' };
 const pnlClass = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
@@ -27,7 +28,7 @@ const HIDDEN = '•••••';
 
 // Valores monetários da carteira (escondidos no modo privado). Preços de mercado continuam visíveis.
 const hidden = () => !!store.settings.hideValues;
-const money = (v, ccy = 'EUR') => (hidden() ? HIDDEN : fmtMoney(v, ccy));
+const money = (v, ccy = baseCcy()) => (hidden() ? HIDDEN : fmtMoney(v, ccy));
 const qtyFmt = (v) => (hidden() ? HIDDEN : fmtNum(v, 8));
 
 function toast(msg, ms = 3000) {
@@ -74,7 +75,7 @@ async function refreshAll(force = false) {
   try {
     const insts = [...openInstruments(store.data), ...watchInstruments()];
     await refreshQuotes(insts, { force });
-    const ccys = neededCurrencies(store.data, store.cache.quotes);
+    const ccys = [...new Set([...neededCurrencies(store.data, store.cache.quotes), store.settings.baseCcy].filter((c) => c && c !== 'EUR'))];
     await refreshFx(ccys, { force });
     const fd = firstDates(store.data);
     if (store.data.transactions.length) {
@@ -186,14 +187,14 @@ function portfolioChart(S, data, totals) {
     ? { series: [{ name: 'Ganho do período', values: sl.value, role: 'main' }], fmt: (v) => fmtPct(v), fmtAxis: (v) => fmtPct(v), baseline: 0 }
     : {
       series: [{ name: 'Valor', values: sl.value, role: 'main' }, { name: 'Investido', values: sl.invested, role: 'ref' }],
-      fmt: (v) => fmtMoney(v, 'EUR', 0), fmtAxis: (v) => compactEur(v),
+      fmt: (v) => fmtMoney(v, baseCcy(), 0), fmtAxis: (v) => compactEur(v),
       gainPct: (i) => (sl.invested[i] > 0 ? sl.value[i] / sl.invested[i] - 1 : null), fmtGain, gainLabel: 'valorização',
     };
   return chartHtml({ days: sl.days, signed: true, title: 'Valor da carteira', events: txEvents(sl.days, data.transactions, { showSym: true }), ...x, ...spec });
 }
 
 function compactEur(v) {
-  return new Intl.NumberFormat('pt-PT', { notation: 'compact', maximumFractionDigits: 1 }).format(v) + ' €';
+  return new Intl.NumberFormat('pt-PT', { notation: 'compact', maximumFractionDigits: 1 }).format(v) + ' ' + ccySymbol();
 }
 
 function perfGrid(S, totals, I24) {
@@ -251,7 +252,7 @@ function compositionGauge(S, data, holdings, totals) {
   const classes = new Set(open.map((h) => h.inst.type)).size;
   return gaugeHtml({
     total, items,
-    foot: `${classes} ${classes === 1 ? 'classe de ativos' : 'classes de ativos'} • ${open.length} ${open.length === 1 ? 'posição' : 'posições'} • EUR`,
+    foot: `${classes} ${classes === 1 ? 'classe de ativos' : 'classes de ativos'} • ${open.length} ${open.length === 1 ? 'posição' : 'posições'} • ${baseCcy()}`,
   });
 }
 
@@ -405,7 +406,7 @@ function viewPortfolio() {
       <td class="num hide-sm">${qtyFmt(h.qty)}</td>
       <td class="num hide-sm">${h.priceLocal != null ? fmtPrice(h.priceLocal, ccy) : '—'}<div class="small ${pnlClass(h.dayPct)}">${h.dayPct != null ? fmtPct(h.dayPct) : ''}</div></td>
       <td class="num hide-sm">${h.avgLocal != null ? fmtPrice(h.avgLocal, ccy) : '—'}</td>
-      <td class="num">${h.closed ? '—' : money(h.valueEUR)}<div class="small muted hide-sm">${ccy !== 'EUR' && h.valueLocal != null && !hidden() ? fmtMoney(h.valueLocal, ccy) : ''}</div></td>
+      <td class="num">${h.closed ? '—' : money(h.valueEUR)}<div class="small muted hide-sm">${ccy !== baseCcy() && h.valueLocal != null && !hidden() ? fmtMoney(h.valueLocal, ccy) : ''}</div></td>
       <td class="num">${colHtml}</td>
       <td class="num hide-sm">${h.weight != null ? `${fmtPct(h.weight).replace('+', '')}<span class="weight"><i style="width:${(h.weight * 100).toFixed(1)}%"></i></span>` : ''}</td>
     </tr>`;
@@ -438,7 +439,7 @@ function viewPortfolio() {
         ${PERIODS.map((p) => `<option value="${p.key}" ${ui.col === p.key ? 'selected' : ''}>Mostrar: variação ${p.label.toLowerCase()}</option>`).join('')}
       </select>
       <select data-act="sort" style="width:auto">
-        ${[['value', 'Ordenar: valor'], ['pl', 'Ordenar: G/P €'], ['plPct', `Ordenar: ${colLabel} %`], ['day', 'Ordenar: hoje %'], ['symbol', 'Ordenar: símbolo']].map(([v, l]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
+        ${[['value', 'Ordenar: valor'], ['pl', `Ordenar: G/P ${ccySymbol()}`], ['plPct', `Ordenar: ${colLabel} %`], ['day', 'Ordenar: hoje %'], ['symbol', 'Ordenar: símbolo']].map(([v, l]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select>
       ${closedCount ? `<label class="small"><input type="checkbox" data-act="closed" ${ui.showClosed ? 'checked' : ''}> fechadas (${closedCount})</label>` : ''}
       <a class="btn" href="#/nova">+ Transação</a>
@@ -447,7 +448,7 @@ function viewPortfolio() {
       <thead><tr><th>Ativo</th><th class="num hide-sm">Qtd</th><th class="num hide-sm">Preço</th><th class="num hide-sm">Preço médio</th><th class="num">Valor</th><th class="num">${colLabel}</th><th class="num hide-sm">Peso</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    <p class="small muted">Valores em EUR. Custo em EUR ${store.settings.costFx === 'historical' ? 'ao câmbio da data de cada compra (BCE)' : 'ao câmbio atual'}. Variação por período: ganho do período ÷ (valor no início + compras no período).${totals.realizedEUR && !hidden() ? ` Realizado: ${fmtMoney(totals.realizedEUR)}.` : ''}</p>
+    <p class="small muted">Valores em ${baseCcy()}. Custo em ${baseCcy()} ${store.settings.costFx === 'historical' ? 'ao câmbio da data de cada compra (BCE)' : 'ao câmbio atual'}. Variação por período: ganho do período ÷ (valor no início + compras no período).${totals.realizedEUR && !hidden() ? ` Realizado: ${fmtMoney(totals.realizedEUR)}.` : ''}</p>
     ${totals.valueEUR > 0 ? dividendCard(data, holdings, totals) : ''}`;
 }
 
@@ -688,9 +689,11 @@ function viewGeneral() {
     </div>
     <h2>Cotações e cálculos</h2>
     <div class="form">
+      <label>Moeda da carteira<select data-set="baseCcy">${BASE_CCYS.map(([c, n]) => `<option value="${c}" ${(s.baseCcy || 'EUR') === c ? 'selected' : ''}>${c} · ${n}</option>`).join('')}</select></label>
       <label>Atualizar a cada (minutos)<input type="number" min="1" max="120" data-set="refreshMin" value="${s.refreshMin}"></label>
-      <label>Custo em EUR<select data-set="costFx"><option value="historical" ${s.costFx === 'historical' ? 'selected' : ''}>câmbio da data de compra</option><option value="current" ${s.costFx === 'current' ? 'selected' : ''}>câmbio atual</option></select></label>
+      <label>Custo na moeda da carteira<select data-set="costFx"><option value="historical" ${s.costFx === 'historical' ? 'selected' : ''}>câmbio da data de compra</option><option value="current" ${s.costFx === 'current' ? 'selected' : ''}>câmbio atual</option></select></label>
     </div>
+    <p class="small muted">A moeda da carteira é a usada nos totais, gráficos e dividendos. Os preços de cada ativo continuam na moeda da bolsa onde é negociado.</p>
     <p class="small muted">Os dados ficam só neste dispositivo. Para passar para outro, usa <a href="#/definicoes/importar">Importar e exportar</a>.</p>
     <p class="small muted">Versão da app: ${APP_VERSION}</p>`;
 }
@@ -809,6 +812,7 @@ function route() {
 }
 
 function render() {
+  setBaseCcy(store.settings.baseCcy);
   const { page, arg } = route();
   const views = {
     carteira: viewPortfolio, transacoes: viewTransactions, importar: viewImport, fontes: viewSources,
@@ -942,9 +946,26 @@ $app.addEventListener('change', async (e) => {
     const k = el.dataset.set;
     s[k] = k === 'refreshMin' ? Math.max(1, Number(el.value) || 5) : k === 'proxy' ? normalizeProxy(el.value) : k === 'hideValues' ? !!el.value : el.value.trim();
     if (k === 'proxy') el.value = s[k];
+    if (k === 'baseCcy') { setBaseCcy(s[k]); setTimeout(() => refreshAll(), 0); }
     if (k === 'proxy') for (const p of Object.values(PROVIDERS)) if (p.cors !== 'yes') delete store.cache.health[p.id];
     store.saveSettings();
   }
+});
+
+// "VWRP:LON" -> VWRP.L, Bolsa de Londres, GBP (ao sair do campo do símbolo)
+$app.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.name !== 'symbol' || !el.form) return;
+  const px = parseExchangeSymbol(el.value);
+  if (!px) return;
+  el.value = px.symbol;
+  const mk = el.form.querySelector('[name=market]');
+  if (mk) mk.value = px.market;
+  const it = el.form.querySelector('[name=itype]');
+  if (it && it.value === 'CRYPTO') it.value = 'STOCK';
+  const cc = el.form.querySelector('[name=ccy]');
+  if (cc && !store.data.instruments[px.symbol]) cc.value = MARKETS[px.market].ccy;
+  toast(`Convertido para ${px.symbol} (${MARKETS[px.market].name}).`);
 });
 
 $app.addEventListener('input', (e) => {
@@ -983,6 +1004,8 @@ $app.addEventListener('submit', (e) => {
     const itype = fd.itype;
     let market = itype === 'CRYPTO' ? 'CRYPTO' : fd.market === 'CRYPTO' ? 'US' : fd.market;
     let symbol = fd.symbol.trim().toUpperCase();
+    const px = itype !== 'CRYPTO' && parseExchangeSymbol(symbol);
+    if (px) symbol = px.symbol;
     if (itype === 'CRYPTO') symbol = symbol.replace(/[-/](EUR|USD|USDT)$/, '');
     else if (/\.[A-Z]{1,2}$/.test(symbol)) market = marketFromSymbol(symbol);
     else if (MARKETS[market].suffix) symbol += MARKETS[market].suffix;
@@ -1038,6 +1061,8 @@ function saveTx(f, fd) {
   const itype = fd.itype;
   let market = itype === 'CRYPTO' ? 'CRYPTO' : fd.market === 'CRYPTO' ? 'US' : fd.market;
   let symbol = fd.symbol.trim().toUpperCase();
+  const px = itype !== 'CRYPTO' && parseExchangeSymbol(symbol);
+  if (px) { symbol = px.symbol; market = px.market; }
   if (itype === 'CRYPTO') symbol = symbol.replace(/[-/](EUR|USD|USDT)$/, '');
   else if (!/\.[A-Z]{1,2}$/.test(symbol) && MARKETS[market].suffix) symbol += MARKETS[market].suffix;
   else if (/\.[A-Z]{1,2}$/.test(symbol)) market = marketFromSymbol(symbol);

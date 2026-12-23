@@ -2,7 +2,15 @@
 
 export const LOCALE = 'pt-PT';
 
-export function fmtMoney(v, ccy = 'EUR', digits = 2) {
+// Moeda em que a carteira é apresentada (Definições → Geral). Valores sem moeda indicada usam-na.
+let BASE = 'EUR';
+export function setBaseCcy(c) { BASE = (c || 'EUR').toUpperCase(); }
+export const baseCcy = () => BASE;
+export function ccySymbol(c = BASE) {
+  return new Intl.NumberFormat(LOCALE, { style: 'currency', currency: c }).formatToParts(0).find((x) => x.type === 'currency')?.value || c;
+}
+
+export function fmtMoney(v, ccy = BASE, digits = 2) {
   if (v == null || !isFinite(v)) return '—';
   return new Intl.NumberFormat(LOCALE, {
     style: 'currency', currency: ccy, minimumFractionDigits: digits, maximumFractionDigits: digits,
